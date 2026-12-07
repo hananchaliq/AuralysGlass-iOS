@@ -267,7 +267,7 @@ final class ListeningStatsManager {
             .map(\.track)
     }
 
-    static func dayKey(for date: Date) -> String {
+    nonisolated static func dayKey(for date: Date) -> String {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -275,7 +275,7 @@ final class ListeningStatsManager {
         return formatter.string(from: date)
     }
 
-    static func computeStreak(activeDays: Set<String>, today: Date = Date()) -> (days: Int, listenedToday: Bool) {
+    nonisolated static func computeStreak(activeDays: Set<String>, today: Date = Date()) -> (days: Int, listenedToday: Bool) {
         let cal = Calendar(identifier: .gregorian)
         let todayKey = dayKey(for: today)
         let didListenToday = activeDays.contains(todayKey)
