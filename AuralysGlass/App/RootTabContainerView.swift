@@ -4,7 +4,14 @@ struct RootTabContainerView: View {
     @Environment(AudioPlayerEngine.self) private var player
     @Environment(YTMusicAuthManager.self) private var authManager
 
-    @State private var selectedTab: AppTab = .home
+    @State private var selectedTab: AppTab = {
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "--preview-tab"), idx + 1 < args.count,
+           let tab = AppTab(rawValue: args[idx + 1]) {
+            return tab
+        }
+        return .home
+    }()
     @State private var navigationPath = NavigationPath()
     @State private var pendingMoodQuery = ""
 

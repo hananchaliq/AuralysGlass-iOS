@@ -587,6 +587,44 @@ final class AudioPlayerEngine {
 
     // MARK: - Local Recent History
 
+    func loadDemoPreviewStateIfRequested() {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("--preview-demo") else { return }
+
+        let demoTrack = Track(
+            id: "khnokW3Mw24",
+            title: "Instant Crush (feat. Julian Casablancas)",
+            artist: "Daft Punk",
+            album: "Random Access Memories",
+            durationSeconds: 337,
+            thumbnailURL: URL(string: "https://i.ytimg.com/vi/khnokW3Mw24/hqdefault.jpg")
+        )
+        currentTrack = demoTrack
+        queue = [demoTrack]
+        currentIndex = 0
+        duration = 337
+        currentTime = 94
+        isPlaying = true
+        isBuffering = false
+        activeStreamBadge = "AAC 128K"
+        likedTrackIDs.insert(demoTrack.id)
+        currentLyrics = TrackLyrics(
+            lines: [
+                LyricLine(id: 0, timeSeconds: 78, text: "I didn't want to be the one to forget"),
+                LyricLine(id: 1, timeSeconds: 84, text: "I thought of everything I'd never regret"),
+                LyricLine(id: 2, timeSeconds: 90, text: "A little time with you is all that I get"),
+                LyricLine(id: 3, timeSeconds: 96, text: "That's all we need because it's all we can take"),
+                LyricLine(id: 4, timeSeconds: 103, text: "One thing I never see the same when you're 'round"),
+                LyricLine(id: 5, timeSeconds: 110, text: "I don't believe in him, his lips on the ground")
+            ],
+            isSynced: true,
+            source: "LRCLIB Synced"
+        )
+        if args.contains("--preview-player") || args.contains("--preview-lyrics") {
+            isPlayerExpanded = true
+        }
+    }
+
     private func recordRecentlyPlayed(_ track: Track) {
         recentlyPlayed.removeAll { $0.id == track.id }
         recentlyPlayed.insert(track, at: 0)

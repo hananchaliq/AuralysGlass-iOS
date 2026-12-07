@@ -6,7 +6,7 @@ struct FullPlayerView: View {
     @Environment(OfflineDownloadManager.self) private var downloadManager
     @Environment(\.dismiss) private var dismiss
 
-    @State private var showLyrics = false
+    @State private var showLyrics = ProcessInfo.processInfo.arguments.contains("--preview-lyrics")
     @State private var showQueueSheet = false
     @State private var isDraggingScrubber = false
     @State private var dragProgress: Double = 0

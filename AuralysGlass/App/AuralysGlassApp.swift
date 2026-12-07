@@ -17,6 +17,7 @@ struct AuralysGlassApp: App {
                         authManager: authManager,
                         downloadManager: downloadManager
                     )
+                    playerEngine.loadDemoPreviewStateIfRequested()
                     if authManager.isSignedIn {
                         Task {
                             await authManager.refreshProfile()
