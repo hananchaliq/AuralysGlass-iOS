@@ -8,6 +8,7 @@ struct FullPlayerView: View {
 
     @State private var showLyrics = ProcessInfo.processInfo.arguments.contains("--preview-lyrics")
     @State private var showQueueSheet = false
+    @State private var showAudioFXSheet = false
     @State private var isDraggingScrubber = false
     @State private var dragProgress: Double = 0
 
@@ -28,6 +29,17 @@ struct FullPlayerView: View {
                 VStack(spacing: 0) {
                     topBar(track: track)
 
+                    if let notice = player.sponsorBlockNotice {
+                        Label(notice, systemImage: "forward.end.alt.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background(AuralysTheme.accentMint, in: Capsule())
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                            .padding(.bottom, 6)
+                    }
+
                     if showLyrics {
                         SyncedLyricsView()
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
@@ -36,34 +48,48 @@ struct FullPlayerView: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     }
 
-                    Spacer(minLength: 10)
+                    Spacer(minLength: 8)
 
-                    VStack(spacing: 18) {
+                    VStack(spacing: 16) {
                         trackMetaHeader(track: track)
                         liquidGlassScrubber
                         primaryTransportControls
                         bottomUtilityGlassBar(track: track)
                     }
                     .padding(.horizontal, 24)
-                    .padding(.bottom, 18)
+                    .padding(.bottom, 16)
                 }
             } else {
                 VStack(spacing: 14) {
                     Image(systemName: "music.note")
                         .font(.largeTitle)
                         .foregroundStyle(AuralysTheme.textTertiary)
-                    Text("No Track Playing")
+                    Text("Tidak ada lagu diputar")
                         .font(.headline)
-                    Button("Close") { dismiss() }
+                    Button("Tutup") { dismiss() }
                         .buttonStyle(.borderedProminent)
                 }
             }
         }
         .animation(AuralysTheme.glassSpring, value: showLyrics)
+        .animation(AuralysTheme.glassSpring, value: player.sponsorBlockNotice)
         .sheet(isPresented: $showQueueSheet) {
             QueueSheetView()
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showAudioFXSheet) {
+            NavigationStack {
+                AudioFXControlView()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Selesai") { showAudioFXSheet = false }
+                                .fontWeight(.semibold)
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .preferredColorScheme(.dark)
     }
@@ -83,34 +109,47 @@ struct FullPlayerView: View {
                     .liquidGlass(.circle, interactive: true)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss player")
+            .accessibilityLabel("Tutup pemutar")
 
             Spacer()
 
-            // Ad-free & Codec quality badge
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(player.isPlayingOffline ? AuralysTheme.accentMint : AuralysTheme.accentCyan)
-                    .frame(width: 6, height: 6)
-                Text("\(player.activeStreamBadge) • AD-FREE")
-                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                    .tracking(0.8)
-                    .foregroundStyle(.white.opacity(0.92))
+            // Codec + Tempo/Speed Badge (tappable to open Slowed/Sped Up FX!)
+            Button {
+                Haptics.light()
+                showAudioFXSheet = true
+            } label: {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(player.isPlayingOffline ? AuralysTheme.accentMint : AuralysTheme.accentCyan)
+                        .frame(width: 6, height: 6)
+                    let speedLabel = player.playbackRate == 1.0 ? "AD-FREE" : String(format: "%.2fx", player.playbackRate)
+                    Text("\(player.activeStreamBadge) • \(speedLabel)")
+                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                        .tracking(0.8)
+                        .foregroundStyle(.white.opacity(0.94))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .liquidGlass(.capsule, interactive: true)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .liquidGlass(.capsule)
+            .buttonStyle(.plain)
 
             Spacer()
 
             Menu {
-                Menu("Sleep Timer") {
-                    Button("15 Minutes") { player.setSleepTimer(minutes: 15) }
-                    Button("30 Minutes") { player.setSleepTimer(minutes: 30) }
-                    Button("45 Minutes") { player.setSleepTimer(minutes: 45) }
-                    Button("60 Minutes") { player.setSleepTimer(minutes: 60) }
+                Button {
+                    showAudioFXSheet = true
+                } label: {
+                    Label("Tempo / Pitch (Slowed & Sped Up)", systemImage: "slider.vertical.3")
+                }
+
+                Menu("Timer Tidur") {
+                    Button("15 Menit") { player.setSleepTimer(minutes: 15) }
+                    Button("30 Menit") { player.setSleepTimer(minutes: 30) }
+                    Button("45 Menit") { player.setSleepTimer(minutes: 45) }
+                    Button("60 Menit") { player.setSleepTimer(minutes: 60) }
                     if player.sleepTimerRemainingSeconds != nil {
-                        Button("Turn Off Timer", role: .destructive) {
+                        Button("Matikan Timer", role: .destructive) {
                             player.setSleepTimer(minutes: nil)
                         }
                     }
@@ -120,7 +159,7 @@ struct FullPlayerView: View {
                     Button(role: .destructive) {
                         Task { await downloadManager.delete(trackID: track.id) }
                     } label: {
-                        Label("Delete Offline Copy", systemImage: "trash")
+                        Label("Hapus File Offline", systemImage: "trash")
                     }
                 } else {
                     Button {
@@ -132,7 +171,7 @@ struct FullPlayerView: View {
                             )
                         }
                     } label: {
-                        Label("Download Offline", systemImage: "arrow.down.circle")
+                        Label("Unduh Offline", systemImage: "arrow.down.circle")
                     }
                 }
             } label: {
@@ -142,24 +181,24 @@ struct FullPlayerView: View {
                     .frame(width: 44, height: 44)
                     .liquidGlass(.circle, interactive: true)
             }
-            .accessibilityLabel("Player options")
+            .accessibilityLabel("Opsi pemutar")
         }
         .padding(.horizontal, 20)
         .padding(.top, 12)
         .padding(.bottom, 8)
     }
 
-    // MARK: - Artwork Hero
+    // MARK: - Edge-to-Edge Square Cropped Artwork Hero
 
     private func artworkHeroSection(track: Track) -> some View {
         GeometryReader { geo in
-            let side = max(120, min(geo.size.width - 48, geo.size.height - 16, 360))
+            let side = max(140, min(geo.size.width - 48, geo.size.height - 16, 356))
             VStack {
                 Spacer(minLength: 0)
-                CachedArtworkView(url: track.highResArtworkURL, cornerRadius: 28)
+                CachedArtworkView(url: track.highResArtworkURL, cornerRadius: 24, maxPixelSize: 800)
                     .frame(width: side, height: side)
                     .scaleEffect(player.isPlaying ? 1.0 : 0.89)
-                    .shadow(color: .black.opacity(player.isPlaying ? 0.55 : 0.30), radius: player.isPlaying ? 34 : 18, y: 18)
+                    .shadow(color: .black.opacity(player.isPlaying ? 0.52 : 0.28), radius: player.isPlaying ? 30 : 16, y: 14)
                     .animation(AuralysTheme.artworkSpring, value: player.isPlaying)
                 Spacer(minLength: 0)
             }
@@ -167,15 +206,17 @@ struct FullPlayerView: View {
         }
     }
 
-    // MARK: - Track Title, Artist & Synced Like Button
+    // MARK: - Title (Marquee), Artist & Like Button
 
     private func trackMetaHeader(track: Track) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(track.title)
-                    .font(.system(size: 23, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
+                MarqueeText(
+                    text: track.title,
+                    font: .system(size: 22, weight: .bold, design: .rounded),
+                    color: .white
+                )
+                .frame(height: 28)
 
                 Text(track.artist)
                     .font(.system(size: 16, weight: .medium))
@@ -204,7 +245,7 @@ struct FullPlayerView: View {
                     .liquidGlass(.circle, interactive: true)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(player.isLiked(track.id) ? "Unlike song" : "Like song on YouTube Music")
+            .accessibilityLabel(player.isLiked(track.id) ? "Batal sukai lagu" : "Sukai lagu di YouTube Music")
         }
     }
 
@@ -213,7 +254,7 @@ struct FullPlayerView: View {
     private var liquidGlassScrubber: some View {
         VStack(spacing: 8) {
             GeometryReader { geo in
-                let barHeight: CGFloat = isDraggingScrubber ? 11 : 6
+                let barHeight: CGFloat = isDraggingScrubber ? 11 : 5.5
                 ZStack(alignment: .leading) {
                     Capsule()
                         .fill(Color.white.opacity(0.20))
@@ -228,7 +269,6 @@ struct FullPlayerView: View {
                             )
                         )
                         .frame(width: max(barHeight, geo.size.width * progressRatio), height: barHeight)
-                        .shadow(color: AuralysTheme.accentCyan.opacity(0.45), radius: 8)
                 }
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -250,7 +290,7 @@ struct FullPlayerView: View {
                 )
             }
             .frame(height: 26)
-            .animation(.easeOut(duration: 0.16), value: isDraggingScrubber)
+            .animation(.easeOut(duration: 0.14), value: isDraggingScrubber)
 
             HStack {
                 Text(formatTime(displayedTime))
@@ -281,7 +321,7 @@ struct FullPlayerView: View {
                     .frame(width: 46, height: 46)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Shuffle")
+            .accessibilityLabel("Acak")
 
             Spacer()
 
@@ -295,7 +335,7 @@ struct FullPlayerView: View {
                     .frame(width: 56, height: 56)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Previous track")
+            .accessibilityLabel("Lagu sebelumnya")
 
             Spacer()
 
@@ -303,24 +343,27 @@ struct FullPlayerView: View {
                 Haptics.medium()
                 player.togglePlayPause()
             } label: {
-                Group {
+                ZStack {
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 72, height: 72)
+
                     if player.isBuffering {
                         ProgressView()
-                            .tint(.white)
-                            .scaleEffect(1.25)
+                            .tint(.black)
+                            .scaleEffect(1.1)
                     } else {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 30, weight: .bold))
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundStyle(.black)
                             .offset(x: player.isPlaying ? 0 : 2)
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .foregroundStyle(.white)
-                .frame(width: 78, height: 78)
-                .liquidGlass(.circle, interactive: true)
+                .shadow(color: .white.opacity(0.22), radius: 14)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+            .accessibilityLabel(player.isPlaying ? "Jeda" : "Putar")
 
             Spacer()
 
@@ -334,7 +377,7 @@ struct FullPlayerView: View {
                     .frame(width: 56, height: 56)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Next track")
+            .accessibilityLabel("Lagu berikutnya")
 
             Spacer()
 
@@ -348,15 +391,15 @@ struct FullPlayerView: View {
                     .frame(width: 46, height: 46)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Repeat mode")
+            .accessibilityLabel("Mode ulangi")
         }
     }
 
     // MARK: - Bottom Liquid Glass Utility Pill
 
     private func bottomUtilityGlassBar(track: Track) -> some View {
-        AdaptiveGlassContainer(spacing: 12) {
-            HStack(spacing: 10) {
+        AdaptiveGlassContainer(spacing: 10) {
+            HStack(spacing: 6) {
                 Button {
                     Haptics.selection()
                     withAnimation(AuralysTheme.glassSpring) {
@@ -365,17 +408,30 @@ struct FullPlayerView: View {
                 } label: {
                     Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(showLyrics ? AuralysTheme.accentCyan : .white.opacity(0.86))
+                        .foregroundStyle(showLyrics ? AuralysTheme.accentCyan : .white.opacity(0.88))
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Toggle synced lyrics")
+                .accessibilityLabel("Lirik karaoke")
+
+                Button {
+                    Haptics.light()
+                    showAudioFXSheet = true
+                } label: {
+                    Image(systemName: "slider.vertical.3")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(player.playbackRate != 1.0 ? AuralysTheme.accentCyan : .white.opacity(0.88))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Tempo dan Pitch FX")
 
                 AirPlayRoutePickerView()
-                    .frame(width: 46, height: 46)
+                    .frame(width: 44, height: 46)
                     .frame(maxWidth: .infinity)
-                    .accessibilityLabel("AirPlay output")
+                    .accessibilityLabel("AirPlay")
 
                 Button {
                     Haptics.light()
@@ -399,14 +455,14 @@ struct FullPlayerView: View {
                         } else {
                             Image(systemName: downloadManager.isDownloaded(track.id) ? "arrow.down.circle.fill" : "arrow.down.circle")
                                 .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(downloadManager.isDownloaded(track.id) ? AuralysTheme.accentMint : .white.opacity(0.86))
+                                .foregroundStyle(downloadManager.isDownloaded(track.id) ? AuralysTheme.accentMint : .white.opacity(0.88))
                         }
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 46)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Download offline")
+                .accessibilityLabel("Unduh offline")
 
                 Button {
                     Haptics.light()
@@ -414,14 +470,14 @@ struct FullPlayerView: View {
                 } label: {
                     Image(systemName: "list.bullet")
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.86))
+                        .foregroundStyle(.white.opacity(0.88))
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Show playing queue")
+                .accessibilityLabel("Antrean putar")
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .padding(.vertical, 4)
             .liquidGlass(.capsule, interactive: true)
         }

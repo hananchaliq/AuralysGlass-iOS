@@ -14,18 +14,18 @@ struct QueueSheetView: View {
                 List {
                     Section {
                         Toggle(isOn: $bindablePlayer.autoplayEnabled) {
-                            Label("Autoplay Radio", systemImage: "infinity")
+                            Label("Radio Putar Otomatis", systemImage: "infinity")
                                 .font(.subheadline.weight(.medium))
                         }
                         .tint(AuralysTheme.accentCyan)
                     }
-                    .listRowBackground(Color.white.opacity(0.06))
+                    .listRowBackground(AuralysTheme.cardSurface)
 
                     if !player.queue.isEmpty {
-                        Section("Up Next (\(player.queue.count) tracks)") {
+                        Section("Antrean (\(player.queue.count) lagu)") {
                             ForEach(Array(player.queue.enumerated()), id: \.offset) { index, track in
                                 HStack(spacing: 12) {
-                                    CachedArtworkView(url: track.thumbnailURL, cornerRadius: 8)
+                                    CachedArtworkView(url: track.thumbnailURL, cornerRadius: 8, maxPixelSize: 140)
                                         .frame(width: 44, height: 44)
 
                                     VStack(alignment: .leading, spacing: 2) {
@@ -60,19 +60,19 @@ struct QueueSheetView: View {
                                 player.removeQueueItem(at: offsets)
                             }
                         }
-                        .listRowBackground(Color.white.opacity(0.05))
+                        .listRowBackground(AuralysTheme.cardSurface)
                     }
                 }
                 .scrollContentBackground(.hidden)
             }
-            .navigationTitle("Playing Queue")
+            .navigationTitle("Antrean Putar")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     EditButton()
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button("Selesai") { dismiss() }
                         .fontWeight(.semibold)
                 }
             }

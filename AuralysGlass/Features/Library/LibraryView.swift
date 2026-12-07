@@ -1,380 +1,417 @@
 import SwiftUI
 
 enum LibrarySegment: String, CaseIterable, Identifiable {
-    case playlists = "Playlists"
-    case liked = "Liked"
-    case albums = "Albums"
-    case offline = "Offline"
+    case semua = "Semua"
+    case playlist = "Playlist"
+    case lagu = "Lagu"
+    case album = "Album"
+    case diunduh = "Diunduh"
 
     var id: String { rawValue }
 }
 
 struct LibraryView: View {
     let onSelectCollection: (MusicCollectionItem) -> Void
-    let onOpenSettings: () -> Void
+    let onSelectLocalPlaylist: (LocalPlaylist) -> Void
 
     @Environment(AudioPlayerEngine.self) private var player
     @Environment(YTMusicAuthManager.self) private var authManager
     @Environment(OfflineDownloadManager.self) private var downloadManager
+    @Environment(ListeningStatsManager.self) private var statsManager
 
-    @State private var selectedSegment: LibrarySegment = .playlists
+    @State private var selectedSegment: LibrarySegment = .playlist
+    @State private var isGridView = true
+    @State private var sortAscending = false
     @State private var playlists: [MusicCollectionItem] = []
     @State private var albums: [MusicCollectionItem] = []
     @State private var likedSongs: [Track] = []
     @State private var isLoading = false
-    @State private var syncError: String?
+    @State private var showCreatePlaylistSheet = false
+    @State private var newPlaylistName = ""
+    @State private var syncNewPlaylistToYT = true
+    @State private var isCreatingPlaylist = false
 
-    var body: some View {
-        ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: 20) {
-                headerRow
-
-                // Liquid Glass Filter Chips
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(LibrarySegment.allCases) { seg in
-                            let selected = selectedSegment == seg
-                            Button {
-                                Haptics.selection()
-                                withAnimation(AuralysTheme.glassSpring) {
-                                    selectedSegment = seg
-                                }
-                            } label: {
-                                Text(seg.rawValue)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(selected ? .black : .white)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 9)
-                                    .background {
-                                        if selected {
-                                            Capsule().fill(AuralysTheme.accentCyan)
-                                        }
-                                    }
-                                    .liquidGlass(.capsule, interactive: true)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                }
-
-                if selectedSegment == .offline {
-                    offlineSection
-                } else if !authManager.isSignedIn {
-                    signedOutLibraryCard
-                } else {
-                    syncedAccountContent
-                }
-            }
-            .padding(.top, 12)
-            .padding(
-                .bottom,
-                player.currentTrack == nil
-                    ? AuralysTheme.bottomContentInsetTabOnly
-                    : AuralysTheme.bottomContentInsetWithMiniPlayer
-            )
-        }
-        .refreshable {
-            await syncLibraryFromYTMusic()
-        }
-        .task(id: authManager.session?.updatedAt) {
-            if authManager.isSignedIn {
-                await syncLibraryFromYTMusic()
-            }
-        }
+    private var smartMonthlyPlaylist: LocalPlaylist {
+        LocalPlaylist(
+            id: "smart_monthly",
+            title: "Terpopuler Bulanan",
+            tracks: statsManager.monthlyTopTracks.isEmpty ? statsManager.topTracks.map(\.track) : statsManager.monthlyTopTracks,
+            isSyncedWithYTMusic: false,
+            remotePlaylistId: nil,
+            createdAt: Date()
+        )
     }
 
-    private var headerRow: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Library")
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text(authManager.isSignedIn ? "Synced with \(authManager.displayName)" : "Offline cache & YouTube Music sync")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(AuralysTheme.textSecondary)
+    private var smartWeeklyPlaylist: LocalPlaylist {
+        LocalPlaylist(
+            id: "smart_weekly",
+            title: "Terpopuler Mingguan",
+            tracks: statsManager.weeklyTopTracks.isEmpty ? statsManager.topTracks.map(\.track) : statsManager.weeklyTopTracks,
+            isSyncedWithYTMusic: false,
+            remotePlaylistId: nil,
+            createdAt: Date()
+        )
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    // Header + Horizontal Filter Underline Tabs (Matches Frames 00:14-00:15)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Pustaka")
+                            .font(.system(size: 30, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 20) {
+                                ForEach(LibrarySegment.allCases) { seg in
+                                    let isSelected = selectedSegment == seg
+                                    Button {
+                                        Haptics.selection()
+                                        withAnimation(AuralysTheme.navLensSpring) {
+                                            selectedSegment = seg
+                                        }
+                                    } label: {
+                                        VStack(spacing: 7) {
+                                            Text(seg.rawValue)
+                                                .font(.subheadline.weight(isSelected ? .bold : .medium))
+                                                .foregroundStyle(isSelected ? .white : AuralysTheme.textSecondary)
+
+                                            Capsule()
+                                                .fill(isSelected ? Color.white : Color.clear)
+                                                .frame(height: 2.5)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
+                    }
+                    .padding(.top, 10)
+
+                    // Sort & Count Toolbar (Matches Frame 00:14)
+                    HStack(spacing: 10) {
+                        Button {
+                            Haptics.selection()
+                            sortAscending.toggle()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(sortAscending ? "Urut A-Z" : "Tanggal ditambahkan")
+                                    .font(.caption.weight(.semibold))
+                                Image(systemName: sortAscending ? "chevron.up" : "chevron.down")
+                                    .font(.caption2.weight(.bold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(AuralysTheme.cardSurface, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+
+                        Text("\(playlists.count + statsManager.localPlaylists.count + 2) playlist")
+                            .font(.caption)
+                            .foregroundStyle(AuralysTheme.textSecondary)
+
+                        Button {
+                            Haptics.selection()
+                            withAnimation(AuralysTheme.glassSpring) {
+                                isGridView.toggle()
+                            }
+                        } label: {
+                            Image(systemName: isGridView ? "square.grid.2x2" : "list.bullet")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, height: 34)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Ubah tampilan grid atau daftar")
+                    }
+                    .padding(.horizontal, 16)
+
+                    // Main Library Segment Content
+                    switch selectedSegment {
+                    case .semua, .playlist:
+                        playlistsAndCollectionsBody
+                    case .lagu:
+                        likedSongsSection
+                    case .album:
+                        albumsSection
+                    case .diunduh:
+                        offlineDownloadsSection
+                    }
+                }
+                .padding(
+                    .bottom,
+                    player.currentTrack == nil
+                        ? AuralysTheme.bottomContentInsetTabOnly + 64
+                        : AuralysTheme.bottomContentInsetWithMiniPlayer + 64
+                )
             }
-            Spacer()
+            .background(AuralysTheme.obsidianBase)
+            .refreshable {
+                await syncLibraryFromYTMusic()
+            }
+            .task(id: authManager.session?.updatedAt) {
+                if authManager.isSignedIn {
+                    await syncLibraryFromYTMusic()
+                }
+            }
+
+            // Floating Circular '+' Create Playlist Button (Matches Frame 00:15 & 00:26!)
             Button {
-                Haptics.light()
-                onOpenSettings()
+                Haptics.medium()
+                newPlaylistName = ""
+                syncNewPlaylistToYT = authManager.isSignedIn
+                showCreatePlaylistSheet = true
             } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 18, weight: .semibold))
+                Image(systemName: "plus")
+                    .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 54, height: 54)
                     .liquidGlass(.circle, interactive: true)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Settings")
+            .accessibilityLabel("Buat playlist baru")
+            .padding(.trailing, 18)
+            .padding(.bottom, player.currentTrack == nil ? 92 : 162)
         }
-        .padding(.horizontal, 20)
+        .sheet(isPresented: $showCreatePlaylistSheet) {
+            createPlaylistSheet
+                .presentationDetents([.height(290)])
+                .presentationDragIndicator(.visible)
+        }
     }
 
-    private var signedOutLibraryCard: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "music.note.house.fill")
-                .font(.system(size: 42))
-                .foregroundStyle(AuralysTheme.accentCyan)
-
-            Text("Sign in to Sync Your Music")
-                .font(.title3.weight(.bold))
-                .foregroundStyle(.white)
-
-            Text("Masuk dengan akun Google / YouTube Music kamu untuk menyinkronkan semua Playlist, Liked Songs, dan Album secara otomatis tanpa iklan.")
-                .font(.subheadline)
-                .foregroundStyle(AuralysTheme.textSecondary)
-                .multilineTextAlignment(.center)
-
-            Button {
-                Haptics.medium()
-                authManager.showLoginSheet = true
-            } label: {
-                Label("Sign in with Google", systemImage: "person.crop.circle.badge.checkmark")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 13)
-                    .background(AuralysTheme.accentCyan, in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity)
-        .liquidGlass(.rounded(26))
-        .padding(.horizontal, 20)
-    }
+    // MARK: - Playlists + "Koleksi" Section (Pixel-Matched to Frame 00:14)
 
     @ViewBuilder
-    private var syncedAccountContent: some View {
-        if isLoading && playlists.isEmpty && likedSongs.isEmpty && albums.isEmpty {
-            VStack(spacing: 12) {
-                ProgressView()
-                    .tint(AuralysTheme.accentCyan)
-                Text("Syncing your YouTube Music library...")
-                    .font(.subheadline)
-                    .foregroundStyle(AuralysTheme.textSecondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 48)
-        } else {
-            if let syncError {
-                Text(syncError)
-                    .font(.caption)
-                    .foregroundStyle(AuralysTheme.accentRose)
-                    .padding(.horizontal, 20)
-            }
+    private var playlistsAndCollectionsBody: some View {
+        let smartCards = [smartMonthlyPlaylist, smartWeeklyPlaylist]
+        let columns = [
+            GridItem(.flexible(minimum: 0), spacing: 12),
+            GridItem(.flexible(minimum: 0), spacing: 12)
+        ]
 
-            switch selectedSegment {
-            case .playlists:
-                VStack(spacing: 12) {
-                    // Always surface Liked Music shortcut at top
+        if isGridView {
+            LazyVGrid(columns: columns, spacing: 14) {
+                ForEach(smartCards) { smart in
                     Button {
                         Haptics.light()
-                        onSelectCollection(
-                            MusicCollectionItem(
-                                id: "VLLM",
-                                title: "Liked Music",
-                                subtitle: "\(likedSongs.count) synced songs",
-                                thumbnailURL: likedSongs.first?.thumbnailURL,
-                                kind: .likedSongs,
-                                browseId: "VLLM"
-                            )
-                        )
+                        onSelectLocalPlaylist(smart)
                     } label: {
-                        HStack(spacing: 14) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [AuralysTheme.accentIndigo, AuralysTheme.accentRose],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
-                                        )
-                                    )
-                                Image(systemName: "heart.fill")
-                                    .font(.title2)
-                                    .foregroundStyle(.white)
-                            }
-                            .frame(width: 58, height: 58)
+                        smartPlaylistCard(smart)
+                    }
+                    .buttonStyle(.plain)
+                }
 
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Liked Music")
-                                    .font(.headline)
+                ForEach(statsManager.localPlaylists) { pl in
+                    Button {
+                        Haptics.light()
+                        onSelectLocalPlaylist(pl)
+                    } label: {
+                        smartPlaylistCard(pl)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ForEach(sortedRemotePlaylists) { pl in
+                    Button {
+                        Haptics.light()
+                        onSelectCollection(pl)
+                    } label: {
+                        CollectionCardView(item: pl, width: nil)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+        } else {
+            VStack(spacing: 8) {
+                ForEach(smartCards + statsManager.localPlaylists) { pl in
+                    Button {
+                        Haptics.light()
+                        onSelectLocalPlaylist(pl)
+                    } label: {
+                        HStack(spacing: 12) {
+                            CachedArtworkView(
+                                url: pl.tracks.first?.thumbnailURL,
+                                cornerRadius: 10,
+                                fallbackIcon: "music.note.list",
+                                maxPixelSize: 160
+                            )
+                            .frame(width: 52, height: 52)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(pl.title)
+                                    .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white)
-                                Text("Auto-synced with your YouTube Music account")
+                                Text("\(pl.tracks.count) lagu")
                                     .font(.caption)
                                     .foregroundStyle(AuralysTheme.textSecondary)
                             }
                             Spacer()
                             Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
+                                .font(.caption)
                                 .foregroundStyle(AuralysTheme.textTertiary)
                         }
-                        .padding(12)
-                        .liquidGlass(.rounded(20), interactive: true)
+                        .padding(8)
+                        .background(AuralysTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(.plain)
-
-                    ForEach(playlists) { playlist in
-                        collectionRow(playlist)
-                    }
-
-                    if playlists.isEmpty {
-                        Text("No custom playlists found on this account yet.")
-                            .font(.subheadline)
-                            .foregroundStyle(AuralysTheme.textSecondary)
-                            .padding(.top, 16)
-                    }
                 }
-                .padding(.horizontal, 20)
 
-            case .liked:
-                if likedSongs.isEmpty {
-                    Text("No liked tracks synced yet. Pull down to refresh.")
-                        .font(.subheadline)
-                        .foregroundStyle(AuralysTheme.textSecondary)
-                        .padding(.horizontal, 20)
-                        .padding(.top, 20)
-                } else {
-                    VStack(spacing: 10) {
+                ForEach(sortedRemotePlaylists) { pl in
+                    Button {
+                        Haptics.light()
+                        onSelectCollection(pl)
+                    } label: {
                         HStack(spacing: 12) {
-                            Button {
-                                Haptics.medium()
-                                player.play(track: likedSongs[0], inQueue: likedSongs)
-                            } label: {
-                                Label("Play All", systemImage: "play.fill")
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(.black)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .background(AuralysTheme.accentCyan, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                Haptics.medium()
-                                player.playShuffled(tracks: likedSongs)
-                            } label: {
-                                Label("Shuffle", systemImage: "shuffle")
+                            CachedArtworkView(url: pl.thumbnailURL, cornerRadius: 10, fallbackIcon: "music.note.list", maxPixelSize: 160)
+                                .frame(width: 52, height: 52)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(pl.title)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .liquidGlass(.capsule, interactive: true)
+                                    .lineLimit(1)
+                                Text(pl.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(AuralysTheme.textSecondary)
+                                    .lineLimit(1)
                             }
-                            .buttonStyle(.plain)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(AuralysTheme.textTertiary)
                         }
-
-                        VStack(spacing: 4) {
-                            ForEach(likedSongs) { track in
-                                TrackRowView(track: track) {
-                                    player.play(track: track, inQueue: likedSongs)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .liquidGlass(.rounded(22))
+                        .padding(8)
+                        .background(AuralysTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
-                    .padding(.horizontal, 20)
+                    .buttonStyle(.plain)
                 }
-
-            case .albums:
-                if albums.isEmpty {
-                    Text("No saved albums found on your account.")
-                        .font(.subheadline)
-                        .foregroundStyle(AuralysTheme.textSecondary)
-                        .padding(.horizontal, 20)
-                        .padding(.top, 20)
-                } else {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
-                        ForEach(albums) { album in
-                            Button {
-                                Haptics.light()
-                                onSelectCollection(album)
-                            } label: {
-                                CollectionCardView(item: album, width: 162)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                }
-
-            case .offline:
-                offlineSection
             }
+            .padding(.horizontal, 16)
+        }
+
+        // "Koleksi" Section (Exact 4 Rows from Frame 00:14)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Koleksi")
+                .font(.headline.weight(.bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+
+            VStack(spacing: 2) {
+                collectionShortcutRow(
+                    icon: "heart.fill",
+                    title: "Disukai",
+                    detail: authManager.isSignedIn ? "\(likedSongs.count) lagu" : "Masuk untuk sinkronisasi"
+                ) {
+                    if authManager.isSignedIn {
+                        onSelectCollection(
+                            MusicCollectionItem(
+                                id: "VLLM",
+                                title: "Disukai",
+                                subtitle: "\(likedSongs.count) lagu tersinkron",
+                                thumbnailURL: likedSongs.first?.thumbnailURL,
+                                kind: .likedSongs,
+                                browseId: "VLLM"
+                            )
+                        )
+                    } else {
+                        authManager.showLoginSheet = true
+                    }
+                }
+
+                collectionShortcutRow(
+                    icon: "arrow.down.circle.fill",
+                    title: "Diunduh",
+                    detail: "\(downloadManager.downloadedRecords.count) lagu • \(downloadManager.totalStorageFormatted)"
+                ) {
+                    withAnimation(AuralysTheme.navLensSpring) {
+                        selectedSegment = .diunduh
+                    }
+                }
+
+                collectionShortcutRow(
+                    icon: "icloud.and.arrow.down",
+                    title: "Tersimpan di cache",
+                    detail: "\(player.recentlyPlayed.count) lagu terakhir"
+                ) {
+                    onSelectLocalPlaylist(
+                        LocalPlaylist(
+                            id: "cached_recent",
+                            title: "Tersimpan di cache",
+                            tracks: player.recentlyPlayed,
+                            isSyncedWithYTMusic: false,
+                            remotePlaylistId: nil,
+                            createdAt: Date()
+                        )
+                    )
+                }
+
+                collectionShortcutRow(
+                    icon: "iphone",
+                    title: "Di perangkat",
+                    detail: "\(downloadManager.downloadedRecords.count) file lokal"
+                ) {
+                    withAnimation(AuralysTheme.navLensSpring) {
+                        selectedSegment = .diunduh
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
         }
     }
 
-    private var offlineSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label("\(downloadManager.downloadedRecords.count) Offline Tracks", systemImage: "arrow.down.circle.fill")
+    private func smartPlaylistCard(_ playlist: LocalPlaylist) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            CachedArtworkView(
+                url: playlist.tracks.first?.highResArtworkURL,
+                cornerRadius: 14,
+                fallbackIcon: "music.note.list",
+                maxPixelSize: 320
+            )
+            .aspectRatio(1, contentMode: .fit)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(playlist.title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AuralysTheme.accentMint)
-                Spacer()
-                Text(downloadManager.totalStorageFormatted)
-                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text("\(playlist.tracks.count) lagu")
+                    .font(.caption)
                     .foregroundStyle(AuralysTheme.textSecondary)
             }
-            .padding(.horizontal, 20)
-
-            if downloadManager.downloadedRecords.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "icloud.and.arrow.down")
-                        .font(.system(size: 36))
-                        .foregroundStyle(AuralysTheme.textTertiary)
-                    Text("No Offline Downloads Yet")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                    Text("Tap tombol download di player atau menu lagu untuk memutar musik 100% tanpa internet.")
-                        .font(.caption)
-                        .foregroundStyle(AuralysTheme.textSecondary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(28)
-                .frame(maxWidth: .infinity)
-                .liquidGlass(.rounded(24))
-                .padding(.horizontal, 20)
-            } else {
-                let offlineTracks = downloadManager.downloadedRecords.map(\.track)
-                VStack(spacing: 4) {
-                    ForEach(offlineTracks) { track in
-                        TrackRowView(track: track) {
-                            player.play(track: track, inQueue: offlineTracks)
-                        }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .liquidGlass(.rounded(22))
-                .padding(.horizontal, 20)
-            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func collectionRow(_ item: MusicCollectionItem) -> some View {
+    private func collectionShortcutRow(
+        icon: String,
+        title: String,
+        detail: String,
+        action: @escaping () -> Void
+    ) -> some View {
         Button {
             Haptics.light()
-            onSelectCollection(item)
+            action()
         } label: {
             HStack(spacing: 14) {
-                CachedArtworkView(url: item.thumbnailURL, cornerRadius: 12, fallbackIcon: "music.note.list")
-                    .frame(width: 56, height: 56)
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.90))
+                    .frame(width: 30)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
-                        .lineLimit(1)
-                    if !item.subtitle.isEmpty {
-                        Text(item.subtitle)
-                            .font(.caption)
-                            .foregroundStyle(AuralysTheme.textSecondary)
-                            .lineLimit(1)
-                    }
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(AuralysTheme.textTertiary)
                 }
 
                 Spacer()
@@ -383,16 +420,242 @@ struct LibraryView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(AuralysTheme.textTertiary)
             }
-            .padding(10)
-            .liquidGlass(.rounded(18), interactive: true)
+            .padding(.vertical, 12)
+            .padding(.horizontal, 6)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - Other Segments
+
+    @ViewBuilder
+    private var likedSongsSection: some View {
+        if !authManager.isSignedIn {
+            signInInlineCard
+        } else if isLoading && likedSongs.isEmpty {
+            ProgressView().tint(AuralysTheme.accentCyan).frame(maxWidth: .infinity).padding(.vertical, 40)
+        } else if likedSongs.isEmpty {
+            Text("Belum ada lagu disukai. Tarik ke bawah untuk menyegarkan.")
+                .font(.subheadline)
+                .foregroundStyle(AuralysTheme.textSecondary)
+                .padding(.horizontal, 16)
+        } else {
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    Button {
+                        Haptics.medium()
+                        player.play(track: likedSongs[0], inQueue: likedSongs)
+                    } label: {
+                        Label("Putar Semua", systemImage: "play.fill")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .background(Color.white, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        Haptics.medium()
+                        player.playShuffled(tracks: likedSongs)
+                    } label: {
+                        Label("Acak", systemImage: "shuffle")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .background(AuralysTheme.cardSurface, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+
+                VStack(spacing: 2) {
+                    ForEach(likedSongs) { track in
+                        TrackRowView(track: track) {
+                            player.play(track: track, inQueue: likedSongs)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var albumsSection: some View {
+        if !authManager.isSignedIn {
+            signInInlineCard
+        } else if albums.isEmpty {
+            Text("Belum ada album tersimpan di akun YouTube Music kamu.")
+                .font(.subheadline)
+                .foregroundStyle(AuralysTheme.textSecondary)
+                .padding(.horizontal, 16)
+        } else {
+            let columns = [
+                GridItem(.flexible(minimum: 0), spacing: 12),
+                GridItem(.flexible(minimum: 0), spacing: 12)
+            ]
+            LazyVGrid(columns: columns, spacing: 14) {
+                ForEach(albums) { album in
+                    Button {
+                        Haptics.light()
+                        onSelectCollection(album)
+                    } label: {
+                        CollectionCardView(item: album, width: nil)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    @ViewBuilder
+    private var offlineDownloadsSection: some View {
+        if downloadManager.downloadedRecords.isEmpty {
+            VStack(spacing: 10) {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 36))
+                    .foregroundStyle(AuralysTheme.textTertiary)
+                Text("Belum ada lagu offline")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Text("Unduh lagu dari menu titik tiga atau Full Player untuk diputar tanpa internet.")
+                    .font(.caption)
+                    .foregroundStyle(AuralysTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 44)
+        } else {
+            let tracks = downloadManager.downloadedRecords.map(\.track)
+            VStack(spacing: 2) {
+                ForEach(tracks) { track in
+                    TrackRowView(track: track) {
+                        player.play(track: track, inQueue: tracks)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private var signInInlineCard: some View {
+        VStack(spacing: 12) {
+            Text("Masuk ke YouTube Music")
+                .font(.headline)
+                .foregroundStyle(.white)
+            Text("Sinkronkan seluruh Playlist, Liked Songs, dan Album langsung dari akun Google kamu.")
+                .font(.caption)
+                .foregroundStyle(AuralysTheme.textSecondary)
+                .multilineTextAlignment(.center)
+            Button {
+                authManager.showLoginSheet = true
+            } label: {
+                Text("Masuk dengan Google")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(Color.white, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity)
+        .background(AuralysTheme.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal, 16)
+    }
+
+    // MARK: - "Buat playlist" Modal Sheet (Exact Match to Frame 00:27!)
+
+    private var createPlaylistSheet: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Spacer()
+                VStack(spacing: 8) {
+                    Image(systemName: "plus")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(AuralysTheme.textSecondary)
+                    Text("Buat playlist")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.white)
+                }
+                Spacer()
+            }
+            .padding(.top, 12)
+
+            TextField("Nama playlist...", text: $newPlaylistName)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(AuralysTheme.cardSurfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .foregroundStyle(.white)
+                .tint(AuralysTheme.accentCyan)
+
+            Toggle(isOn: $syncNewPlaylistToYT) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Sinkronkan playlist")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                    Text("CATATAN: Ini memungkinkan sinkronisasi dengan YouTube Music saat kamu sudah masuk.")
+                        .font(.caption2)
+                        .foregroundStyle(AuralysTheme.textTertiary)
+                }
+            }
+            .tint(AuralysTheme.accentCyan)
+
+            HStack {
+                Spacer()
+                Button("Batal") {
+                    showCreatePlaylistSheet = false
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AuralysTheme.textSecondary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                Button {
+                    guard !isCreatingPlaylist else { return }
+                    isCreatingPlaylist = true
+                    Task {
+                        _ = await statsManager.createPlaylist(
+                            title: newPlaylistName,
+                            syncWithYTMusic: syncNewPlaylistToYT,
+                            session: authManager.session
+                        )
+                        isCreatingPlaylist = false
+                        showCreatePlaylistSheet = false
+                        if syncNewPlaylistToYT && authManager.isSignedIn {
+                            await syncLibraryFromYTMusic()
+                        }
+                    }
+                } label: {
+                    Text(isCreatingPlaylist ? "Menyimpan..." : "Oke")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 10)
+                        .background(Color.white, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(AuralysTheme.cardSurface.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+
+    private var sortedRemotePlaylists: [MusicCollectionItem] {
+        sortAscending ? playlists.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending } : playlists
     }
 
     private func syncLibraryFromYTMusic() async {
         guard let session = authManager.session, session.isValid else { return }
         isLoading = true
-        syncError = nil
         defer { isLoading = false }
 
         async let fetchedPlaylists = try? YTMusicClient.shared.fetchLibraryPlaylists(session: session)
@@ -407,9 +670,5 @@ struct LibraryView: View {
         albums = a
         likedSongs = l
         player.registerLikedTrackIDs(l.map(\.id))
-
-        if p.isEmpty && a.isEmpty && l.isEmpty {
-            syncError = "Library kosong atau sesi perlu disegarkan. Coba Sign Out lalu Sign In ulang di Settings."
-        }
     }
 }

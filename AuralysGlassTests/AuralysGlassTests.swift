@@ -1,7 +1,7 @@
 import XCTest
-@testable import AuralysGlass
+@testable import Aurora
 
-final class AuralysGlassTests: XCTestCase {
+final class AuroraTests: XCTestCase {
 
     func testSAPISIDHashMatchesDeterministicSHA1() {
         let header = SAPISIDHasher.authorizationHeader(
@@ -30,15 +30,41 @@ final class AuralysGlassTests: XCTestCase {
         XCTAssertEqual(lines[3].text, "And we will never be alone again")
     }
 
-    func testCleanTrackTitleStripsVideoNoise() {
-        let cleaned = LRCParser.cleanTrackTitle("Instant Crush (Official Video) [4K Remastered]")
-        XCTAssertEqual(cleaned, "Instant Crush")
+    func testSponsorBlockParserExtractsNonMusicSegments() {
+        let json = """
+        [
+          {
+            "videoID": "khnokW3Mw24",
+            "segments": [
+              { "category": "music_offtopic", "segment": [0.0, 14.5] },
+              { "category": "sponsor", "segment": [120.0, 145.0] }
+            ]
+          }
+        ]
+        """.data(using: .utf8)!
+
+        let segs = SponsorBlockService.parseSegments(from: json, videoId: "khnokW3Mw24")
+        XCTAssertEqual(segs.count, 2)
+        XCTAssertEqual(segs[0].startSeconds, 0.0, accuracy: 0.01)
+        XCTAssertEqual(segs[0].endSeconds, 14.5, accuracy: 0.01)
+        XCTAssertEqual(segs[1].category, "sponsor")
     }
 
-    func testDurationParser() {
-        XCTAssertEqual(InnerTubeParser.parseDurationSeconds("3:45"), 225)
-        XCTAssertEqual(InnerTubeParser.parseDurationSeconds("1:02:10"), 3730)
-        XCTAssertEqual(InnerTubeParser.parseDurationSeconds("invalid"), 0)
+    func testListeningStreakComputation() {
+        let cal = Calendar(identifier: .gregorian)
+        let today = Date()
+        let yesterday = cal.date(byAdding: .day, value: -1, to: today)!
+        let twoDaysAgo = cal.date(byAdding: .day, value: -2, to: today)!
+
+        let days: Set<String> = [
+            ListeningStatsManager.dayKey(for: today),
+            ListeningStatsManager.dayKey(for: yesterday),
+            ListeningStatsManager.dayKey(for: twoDaysAgo)
+        ]
+
+        let result = ListeningStatsManager.computeStreak(activeDays: days, today: today)
+        XCTAssertEqual(result.days, 3)
+        XCTAssertTrue(result.listenedToday)
     }
 
     func testAudioStreamSelectorPrefersAVPlayerNativeMP4() {

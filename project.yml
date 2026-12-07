@@ -1,6 +1,6 @@
-name: AuralysGlass
+name: Aurora
 options:
-  bundleIdPrefix: com.auralys
+  bundleIdPrefix: com.aurora
   deploymentTarget:
     iOS: "17.0"
   xcodeVersion: "16.0"
@@ -12,14 +12,14 @@ settings:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1,2"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "2"
     ENABLE_USER_SCRIPT_SANDBOXING: "NO"
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
 
 targets:
-  AuralysGlass:
+  Aurora:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
@@ -31,8 +31,8 @@ targets:
     info:
       path: AuralysGlass/Info.plist
       properties:
-        CFBundleDisplayName: Auralys Glass
-        CFBundleName: AuralysGlass
+        CFBundleDisplayName: Aurora
+        CFBundleName: Aurora
         CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
@@ -53,8 +53,8 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: NO
-        PRODUCT_BUNDLE_IDENTIFIER: com.auralys.glass
-        PRODUCT_NAME: AuralysGlass
+        PRODUCT_BUNDLE_IDENTIFIER: com.aurora.music
+        PRODUCT_NAME: Aurora
         CODE_SIGN_STYLE: Manual
         DEVELOPMENT_TEAM: ""
         LD_RUNPATH_SEARCH_PATHS:
@@ -63,20 +63,20 @@ targets:
         SWIFT_EMIT_LOC_STRINGS: "YES"
     scheme:
       testTargets:
-        - AuralysGlassTests
+        - AuroraTests
       gatherCoverageData: false
 
-  AuralysGlassTests:
+  AuroraTests:
     type: bundle.unit-test
     platform: iOS
     deploymentTarget: "17.0"
     sources:
       - path: AuralysGlassTests
     dependencies:
-      - target: AuralysGlass
+      - target: Aurora
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_BUNDLE_IDENTIFIER: com.auralys.glass.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.aurora.music.tests
         CODE_SIGN_STYLE: Manual
         DEVELOPMENT_TEAM: ""

@@ -1,45 +1,49 @@
 import Foundation
 
-// MARK: - Navigation & Tabs
+// MARK: - Navigation & Tabs (Pixel-matched to Aurora Liquid Glass 4-Tab Dock)
 
 enum AppTab: String, CaseIterable, Identifiable, Hashable {
-    case home
-    case explore
-    case library
-    case search
+    case beranda
+    case cari
+    case pustaka
+    case kamu
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .home: return "Home"
-        case .explore: return "Explore"
-        case .library: return "Library"
-        case .search: return "Search"
+        case .beranda: return "Beranda"
+        case .cari: return "Cari"
+        case .pustaka: return "Pustaka"
+        case .kamu: return "Kamu"
         }
     }
 
     var iconName: String {
         switch self {
-        case .home: return "house.fill"
-        case .explore: return "safari.fill"
-        case .library: return "square.stack.fill"
-        case .search: return "magnifyingglass"
+        case .beranda: return "house.fill"
+        case .cari: return "magnifyingglass"
+        case .pustaka: return "music.note"
+        case .kamu: return "person.fill"
         }
     }
 
     var unselectedIconName: String {
         switch self {
-        case .home: return "house"
-        case .explore: return "safari"
-        case .library: return "square.stack"
-        case .search: return "magnifyingglass"
+        case .beranda: return "house"
+        case .cari: return "magnifyingglass"
+        case .pustaka: return "music.note"
+        case .kamu: return "person"
         }
     }
 }
 
 enum AppRoute: Hashable {
     case collection(MusicCollectionItem)
+    case localPlaylist(LocalPlaylist)
+    case history
+    case stats
+    case audioFX
     case settings
 }
 
@@ -86,7 +90,7 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
         if raw.contains("googleusercontent.com") {
             let upgraded = raw.replacingOccurrences(
                 of: #"=w\d+-h\d+[^&]*"#,
-                with: "=w1080-h1080-l90-rj",
+                with: "=w800-h800-l90-rj",
                 options: .regularExpression
             )
             return URL(string: upgraded) ?? url
@@ -111,7 +115,7 @@ enum CollectionKind: String, Codable, Hashable, Sendable {
 }
 
 struct MusicCollectionItem: Identifiable, Codable, Hashable, Sendable {
-    let id: String // browseId or playlistId
+    let id: String
     let title: String
     let subtitle: String
     let thumbnailURL: URL?
@@ -124,13 +128,22 @@ struct MusicCollectionItem: Identifiable, Codable, Hashable, Sendable {
         if raw.contains("googleusercontent.com") {
             let upgraded = raw.replacingOccurrences(
                 of: #"=w\d+-h\d+[^&]*"#,
-                with: "=w800-h800-l90-rj",
+                with: "=w720-h720-l90-rj",
                 options: .regularExpression
             )
             return URL(string: upgraded) ?? url
         }
         return url
     }
+}
+
+struct LocalPlaylist: Identifiable, Codable, Hashable, Sendable {
+    let id: String
+    var title: String
+    var tracks: [Track]
+    var isSyncedWithYTMusic: Bool
+    var remotePlaylistId: String?
+    let createdAt: Date
 }
 
 enum ShelfLayout: String, Sendable {
@@ -160,15 +173,21 @@ struct CollectionDetail: Sendable {
 
 // MARK: - Search
 
+enum SearchScope: String, CaseIterable, Identifiable {
+    case youtube = "YouTube"
+    case perangkat = "Perangkat"
+
+    var id: String { rawValue }
+}
+
 enum SearchFilter: String, CaseIterable, Identifiable, Sendable {
-    case songs = "Songs"
-    case playlists = "Playlists"
-    case albums = "Albums"
-    case artists = "Artists"
+    case songs = "Lagu"
+    case playlists = "Playlist"
+    case albums = "Album"
+    case artists = "Artis"
 
     var id: String { rawValue }
 
-    /// YouTube Music InnerTube search filter params
     var innerTubeParams: String {
         switch self {
         case .songs: return "EgWKAQIIAWoMEAMQBBAJEAoQBRAV"
@@ -198,12 +217,12 @@ struct TrackLyrics: Sendable {
     let source: String
 }
 
-// MARK: - Playback & Audio Settings
+// MARK: - Playback, Tempo/Pitch & Metrolist Audio Settings
 
 enum AudioQuality: String, CaseIterable, Identifiable, Codable, Sendable {
-    case high = "High (AAC 128-256k)"
-    case balanced = "Balanced (AAC 128k)"
-    case dataSaver = "Data Saver (HE-AAC 48k)"
+    case high = "Tinggi (AAC 128-256k)"
+    case balanced = "Seimbang (AAC 128k)"
+    case dataSaver = "Hemat Kuota (HE-AAC 48k)"
 
     var id: String { rawValue }
 
@@ -213,6 +232,28 @@ enum AudioQuality: String, CaseIterable, Identifiable, Codable, Sendable {
         case .balanced: return "AAC 128K"
         case .dataSaver: return "HE-AAC"
         }
+    }
+}
+
+enum PlaybackMoodPreset: String, CaseIterable, Identifiable, Sendable {
+    case ultraSlowed = "Ultra Slowed"
+    case slowed = "Slowed"
+    case normal = "Normal"
+    case spedUp = "Sped Up"
+
+    var id: String { rawValue }
+
+    var rate: Float {
+        switch self {
+        case .ultraSlowed: return 0.78
+        case .slowed: return 0.87
+        case .normal: return 1.00
+        case .spedUp: return 1.18
+        }
+    }
+
+    var pitchShiftEnabled: Bool {
+        self != .normal
     }
 }
 
@@ -242,6 +283,29 @@ enum LikeStatus: String, Sendable {
     case like = "LIKE"
     case indifferent = "INDIFFERENT"
     case dislike = "DISLIKE"
+}
+
+// MARK: - Metrolist SponsorBlock & Stats Models
+
+struct SponsorBlockSegment: Equatable, Sendable {
+    let startSeconds: Double
+    let endSeconds: Double
+    let category: String
+}
+
+struct PlayHistoryEntry: Identifiable, Codable, Hashable, Sendable {
+    let id: String
+    let track: Track
+    let playedAt: Date
+    let listenedSeconds: Double
+}
+
+struct TrackPlayStat: Identifiable, Codable, Hashable, Sendable {
+    var id: String { track.id }
+    let track: Track
+    var playCount: Int
+    var totalSeconds: Double
+    var lastPlayedAt: Date
 }
 
 // MARK: - Authentication Session
@@ -276,7 +340,7 @@ struct YTMusicSession: Codable, Equatable, Sendable {
 // MARK: - Offline Track Record
 
 struct OfflineTrackRecord: Identifiable, Codable, Hashable, Sendable {
-    let id: String // track.id
+    let id: String
     let track: Track
     let localFilename: String
     let fileSizeBytes: Int64

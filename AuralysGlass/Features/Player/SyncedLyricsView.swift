@@ -1,13 +1,11 @@
 import SwiftUI
 
-/// Viral Auralys-style real-time karaoke synced lyrics view with luminous active highlight,
-/// subtle depth blur on inactive lines, auto-centering scroll, and tap-to-seek.
 struct SyncedLyricsView: View {
     @Environment(AudioPlayerEngine.self) private var player
 
     private var activeLineID: Int? {
         guard let lyrics = player.currentLyrics, lyrics.isSynced else { return nil }
-        let now = player.currentTime + 0.15
+        let now = player.currentTime + 0.15 + player.lyricsTimingOffsetSeconds
         var matched: Int?
         for line in lyrics.lines {
             if let t = line.timeSeconds, t <= now {
@@ -26,7 +24,7 @@ struct SyncedLyricsView: View {
                     ProgressView()
                         .tint(.white)
                         .scaleEffect(1.1)
-                    Text("Syncing lyrics...")
+                    Text("Menyinkronkan lirik...")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AuralysTheme.textSecondary)
                 }
@@ -38,7 +36,7 @@ struct SyncedLyricsView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: lyrics.isSynced ? "sparkles" : "text.quote")
                                     .font(.caption.weight(.semibold))
-                                Text(lyrics.isSynced ? "Synced Karaoke • \(lyrics.source)" : "Lyrics • \(lyrics.source)")
+                                Text(lyrics.isSynced ? "Karaoke Sinkron • \(lyrics.source)" : "Lirik • \(lyrics.source)")
                                     .font(.caption.weight(.semibold))
                             }
                             .foregroundStyle(AuralysTheme.accentCyan)
@@ -54,29 +52,23 @@ struct SyncedLyricsView: View {
                                 Button {
                                     if let seekTime = line.timeSeconds {
                                         Haptics.light()
-                                        player.seek(to: seekTime)
+                                        player.seek(to: max(0, seekTime - player.lyricsTimingOffsetSeconds))
                                     }
                                 } label: {
                                     Text(line.text)
                                         .font(.system(
-                                            size: isActive ? 27 : 22,
+                                            size: isActive ? 26 : 21,
                                             weight: isActive ? .bold : .semibold,
                                             design: .rounded
                                         ))
                                         .foregroundStyle(
                                             isActive
                                                 ? Color.white
-                                                : (isPast ? Color.white.opacity(0.32) : Color.white.opacity(0.46))
+                                                : (isPast ? Color.white.opacity(0.32) : Color.white.opacity(0.48))
                                         )
                                         .multilineTextAlignment(.leading)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .scaleEffect(isActive ? 1.0 : 0.96, anchor: .leading)
-                                        .blur(radius: lyrics.isSynced && !isActive ? 1.1 : 0)
-                                        .shadow(
-                                            color: isActive ? Color.white.opacity(0.28) : .clear,
-                                            radius: 12,
-                                            y: 2
-                                        )
                                         .animation(AuralysTheme.lyricSpring, value: activeLineID)
                                 }
                                 .buttonStyle(.plain)
@@ -84,7 +76,7 @@ struct SyncedLyricsView: View {
                             }
                         }
                         .padding(.horizontal, 26)
-                        .padding(.vertical, 48)
+                        .padding(.vertical, 44)
                     }
                     .mask(
                         LinearGradient(
@@ -100,7 +92,7 @@ struct SyncedLyricsView: View {
                     )
                     .onChange(of: activeLineID) { _, newID in
                         guard let newID else { return }
-                        withAnimation(.easeInOut(duration: 0.45)) {
+                        withAnimation(.easeInOut(duration: 0.4)) {
                             proxy.scrollTo(newID, anchor: .center)
                         }
                     }
@@ -110,10 +102,10 @@ struct SyncedLyricsView: View {
                     Image(systemName: "quote.bubble")
                         .font(.system(size: 38, weight: .light))
                         .foregroundStyle(AuralysTheme.textTertiary)
-                    Text("Lyrics unavailable for this track")
+                    Text("Lirik belum tersedia untuk lagu ini")
                         .font(.headline)
                         .foregroundStyle(AuralysTheme.textPrimary)
-                    Text("Instrumental tracks or very new releases may not have synced lyrics yet.")
+                    Text("Lagu instrumental, remix, atau rilis terbaru mungkin belum memiliki lirik sinkron.")
                         .font(.subheadline)
                         .foregroundStyle(AuralysTheme.textSecondary)
                         .multilineTextAlignment(.center)

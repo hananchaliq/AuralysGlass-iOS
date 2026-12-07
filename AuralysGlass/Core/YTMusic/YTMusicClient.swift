@@ -9,13 +9,29 @@ enum YTMusicError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return "Invalid YouTube Music endpoint URL."
+            return "URL endpoint YouTube Music tidak valid."
         case .networkFailure(let code):
-            return "YouTube Music request failed (HTTP \(code))."
+            return "Permintaan YouTube Music gagal (HTTP \(code))."
         case .invalidResponse:
-            return "Could not decode YouTube Music response."
+            return "Respons YouTube Music tidak dapat dibaca."
         case .notAuthenticated:
-            return "Please sign in to your Google / YouTube Music account first."
+            return "Silakan masuk ke akun Google / YouTube Music terlebih dahulu."
+        }
+    }
+}
+
+/// Thread-safe VisitorData cache (Metrolist pattern) so InnerTube feeds & playback stay consistent.
+actor VisitorDataStore {
+    static let shared = VisitorDataStore()
+    private var value: String?
+
+    func get() -> String? { value }
+
+    func updateIfPresent(from json: [String: Any]) {
+        if let ctx = json["responseContext"] as? [String: Any],
+           let vd = ctx["visitorData"] as? String,
+           !vd.isEmpty {
+            value = vd
         }
     }
 }
@@ -27,8 +43,9 @@ final class YTMusicClient: Sendable {
 
     private init() {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 18
-        config.timeoutIntervalForResource = 30
+        config.timeoutIntervalForRequest = 16
+        config.timeoutIntervalForResource = 28
+        config.httpMaximumConnectionsPerHost = 6
         self.urlSession = URLSession(configuration: config)
     }
 
@@ -44,16 +61,17 @@ final class YTMusicClient: Sendable {
             throw YTMusicError.invalidURL
         }
 
+        let visitorData = await VisitorDataStore.shared.get()
         var payload = body
         payload["context"] = [
-            "client": profile.clientContext()
+            "client": profile.clientContext(visitorData: visitorData)
         ]
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        for (key, value) in profile.defaultHeaders(session: session) {
+        for (key, value) in profile.defaultHeaders(session: session, visitorData: visitorData) {
             request.setValue(value, forHTTPHeaderField: key)
         }
 
@@ -67,6 +85,7 @@ final class YTMusicClient: Sendable {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw YTMusicError.invalidResponse
         }
+        await VisitorDataStore.shared.updateIfPresent(from: json)
         return json
     }
 
@@ -144,8 +163,8 @@ final class YTMusicClient: Sendable {
         }
         let likedItem = MusicCollectionItem(
             id: "VLLM",
-            title: "Liked Music",
-            subtitle: "Synced from YouTube Music",
+            title: "Disukai",
+            subtitle: "Tersinkron dengan YouTube Music",
             thumbnailURL: nil,
             kind: .likedSongs,
             browseId: "VLLM"
@@ -168,6 +187,51 @@ final class YTMusicClient: Sendable {
             session: session
         )
         return InnerTubeParser.parseCollectionDetail(from: json, baseItem: item)
+    }
+
+    // MARK: - Metrolist Playlist Creation & Editing Sync
+
+    func createPlaylist(
+        title: String,
+        privacyStatus: String = "PRIVATE",
+        session: YTMusicSession?
+    ) async throws -> String? {
+        guard let session, session.isValid else {
+            throw YTMusicError.notAuthenticated
+        }
+        let json = try await post(
+            endpoint: "playlist/create",
+            body: [
+                "title": title,
+                "privacyStatus": privacyStatus
+            ],
+            session: session
+        )
+        return json["playlistId"] as? String
+    }
+
+    func addTrackToPlaylist(
+        playlistId: String,
+        videoId: String,
+        session: YTMusicSession?
+    ) async throws {
+        guard let session, session.isValid else {
+            throw YTMusicError.notAuthenticated
+        }
+        let cleanId = playlistId.hasPrefix("VL") ? String(playlistId.dropFirst(2)) : playlistId
+        _ = try await post(
+            endpoint: "browse/edit_playlist",
+            body: [
+                "playlistId": cleanId,
+                "actions": [
+                    [
+                        "action": "ACTION_ADD_VIDEO",
+                        "addedVideoId": videoId
+                    ]
+                ]
+            ],
+            session: session
+        )
     }
 
     // MARK: - Radio / Up Next & Lyrics Browse

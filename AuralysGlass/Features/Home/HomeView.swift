@@ -2,49 +2,154 @@ import SwiftUI
 
 struct HomeView: View {
     let onSelectCollection: (MusicCollectionItem) -> Void
-    let onOpenSettings: () -> Void
+    let onQuickSearchMood: (String) -> Void
+    let onOpenStats: () -> Void
 
     @Environment(AudioPlayerEngine.self) private var player
     @Environment(YTMusicAuthManager.self) private var authManager
+    @Environment(ListeningStatsManager.self) private var statsManager
 
     @State private var shelves: [HomeShelf] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
 
+    private let moodChips = [
+        "Podcasts", "Feel good", "Relax", "Energize", "Sad", "Commute", "Focus", "Workout"
+    ]
+
     private var greeting: String {
         let hour = Calendar.current.component(.hour, from: Date())
         switch hour {
-        case 5..<12: return "Good Morning"
-        case 12..<17: return "Good Afternoon"
-        case 17..<22: return "Good Evening"
-        default: return "Late Night Vibes"
+        case 4..<11: return "Selamat pagi"
+        case 11..<15: return "Selamat siang"
+        case 15..<19: return "Selamat sore"
+        default: return "Selamat malam"
         }
+    }
+
+    /// 6 Speed Dial tracks (Recent -> Top Stats -> Live YT Music Home feed)
+    private var speedDialTracks: [Track] {
+        var combined: [Track] = []
+        var seen = Set<String>()
+
+        for t in player.recentlyPlayed {
+            if seen.insert(t.id).inserted { combined.append(t) }
+        }
+        for stat in statsManager.topTracks {
+            if seen.insert(stat.track.id).inserted { combined.append(stat.track) }
+        }
+        for shelf in shelves {
+            for t in shelf.tracks {
+                if seen.insert(t.id).inserted { combined.append(t) }
+            }
+        }
+        return Array(combined.prefix(6))
+    }
+
+    private var continueListeningTracks: [Track] {
+        if !player.recentlyPlayed.isEmpty {
+            return Array(player.recentlyPlayed.prefix(10))
+        }
+        return Array(shelves.flatMap(\.tracks).prefix(10))
     }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: 26) {
-                headerBar
+            LazyVStack(alignment: .leading, spacing: 18) {
+                // Clean Non-Overlapping Header (Matches Reference Video)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Beranda")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AuralysTheme.textSecondary)
 
-                if !authManager.isSignedIn {
-                    signInPromptCard
+                    Text(greeting)
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+
+                // 2x3 Speed Dial Grid (Exact Screenshot Layout)
+                if !speedDialTracks.isEmpty {
+                    speedDialGrid(tracks: speedDialTracks)
+                        .padding(.horizontal, 16)
                 }
 
-                if !player.recentlyPlayed.isEmpty {
-                    recentlyPlayedSection
+                // Listening Streak Banner Card (Exact Screenshot Layout)
+                Button {
+                    Haptics.light()
+                    onOpenStats()
+                } label: {
+                    StreakBannerCard(
+                        streakDays: statsManager.streakDays,
+                        listenedToday: statsManager.listenedToday
+                    )
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+
+                // Horizontal Mood Chips Row (Exact Screenshot Layout)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(moodChips, id: \.self) { mood in
+                            Button {
+                                Haptics.selection()
+                                onQuickSearchMood(mood)
+                            } label: {
+                                Text(mood)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.white.opacity(0.90))
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 9)
+                                    .background(AuralysTheme.cardSurface, in: Capsule())
+                                    .overlay(
+                                        Capsule().strokeBorder(AuralysTheme.hairlineBorder, lineWidth: 0.7)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
                 }
 
+                // "Lanjutkan" Horizontal Square Cards with White Play Badge
+                if !continueListeningTracks.isEmpty {
+                    continueSection(tracks: continueListeningTracks)
+                }
+
+                // Live YouTube Music Shelves
                 if isLoading && shelves.isEmpty {
-                    loadingStateView
+                    VStack(spacing: 12) {
+                        ProgressView().tint(AuralysTheme.accentCyan)
+                        Text("Memuat rekomendasi YouTube Music...")
+                            .font(.caption)
+                            .foregroundStyle(AuralysTheme.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 36)
                 } else if let errorMessage, shelves.isEmpty {
-                    errorStateView(message: errorMessage)
+                    VStack(spacing: 12) {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(AuralysTheme.textSecondary)
+                            .multilineTextAlignment(.center)
+                        Button("Coba Lagi") {
+                            Task { await loadHomeFeed(force: true) }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 9)
+                        .background(Color.white, in: Capsule())
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 32)
                 } else {
                     ForEach(shelves) { shelf in
                         shelfSection(shelf)
                     }
                 }
             }
-            .padding(.top, 12)
             .padding(
                 .bottom,
                 player.currentTrack == nil
@@ -52,6 +157,7 @@ struct HomeView: View {
                     : AuralysTheme.bottomContentInsetWithMiniPlayer
             )
         }
+        .background(AuralysTheme.obsidianBase)
         .refreshable {
             await loadHomeFeed(force: true)
         }
@@ -60,125 +166,99 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Header
+    // MARK: - 2-Column Compact Speed Dial Grid
 
-    private var headerBar: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(greeting)
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
-                    .foregroundStyle(AuralysTheme.textPrimary)
+    private func speedDialGrid(tracks: [Track]) -> some View {
+        let columns = [
+            GridItem(.flexible(minimum: 0), spacing: 10),
+            GridItem(.flexible(minimum: 0), spacing: 10)
+        ]
 
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(authManager.isSignedIn ? AuralysTheme.accentMint : AuralysTheme.accentCyan)
-                        .frame(width: 7, height: 7)
-                    Text(authManager.isSignedIn ? "Synced with \(authManager.displayName)" : "YouTube Music • Ad-Free")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(AuralysTheme.textSecondary)
-                }
-            }
+        return LazyVGrid(columns: columns, spacing: 10) {
+            ForEach(tracks) { track in
+                Button {
+                    Haptics.light()
+                    player.play(track: track, inQueue: tracks)
+                } label: {
+                    HStack(spacing: 10) {
+                        CachedArtworkView(url: track.thumbnailURL, cornerRadius: 8, maxPixelSize: 160)
+                            .frame(width: 48, height: 48)
 
-            Spacer()
-
-            Button {
-                Haptics.light()
-                onOpenSettings()
-            } label: {
-                Group {
-                    if let avatarURL = authManager.avatarURL {
-                        CachedArtworkView(url: avatarURL, cornerRadius: 22, fallbackIcon: "person.fill")
-                            .frame(width: 42, height: 42)
-                    } else {
-                        Image(systemName: authManager.isSignedIn ? "person.crop.circle.fill" : "gearshape.fill")
-                            .font(.system(size: 20, weight: .semibold))
+                        Text(track.title)
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .padding(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(AuralysTheme.cardSurface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(
+                                player.currentTrack?.id == track.id
+                                    ? AuralysTheme.accentCyan.opacity(0.55)
+                                    : AuralysTheme.hairlineBorder,
+                                lineWidth: 0.7
+                            )
+                    )
                 }
-                .liquidGlass(.circle, interactive: true)
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Account and settings")
         }
-        .padding(.horizontal, 20)
     }
 
-    // MARK: - Sync Account CTA Card
+    // MARK: - "Lanjutkan" Horizontal Cards
 
-    private var signInPromptCard: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "person.badge.key.fill")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(AuralysTheme.accentCyan)
-                .frame(width: 46, height: 46)
-                .background(AuralysTheme.accentCyan.opacity(0.16), in: Circle())
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Sync YouTube Music")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.white)
-                Text("Login Google agar playlist, Liked Songs, dan rekomendasi muncul otomatis.")
-                    .font(.caption)
-                    .foregroundStyle(AuralysTheme.textSecondary)
-                    .lineLimit(2)
-            }
-
-            Spacer(minLength: 6)
-
-            Button {
-                Haptics.light()
-                authManager.showLoginSheet = true
-            } label: {
-                Text("Sign In")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(AuralysTheme.accentCyan, in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(14)
-        .liquidGlass(.rounded(22), interactive: true)
-        .padding(.horizontal, 20)
-    }
-
-    // MARK: - Recently Played
-
-    private var recentlyPlayedSection: some View {
+    private func continueSection(tracks: [Track]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Jump Back In")
+            Text("Lanjutkan")
                 .font(.title3.weight(.bold))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 14) {
-                    ForEach(player.recentlyPlayed.prefix(12)) { track in
+                    ForEach(tracks) { track in
                         Button {
                             Haptics.light()
-                            player.play(track: track, inQueue: player.recentlyPlayed)
+                            player.play(track: track, inQueue: tracks)
                         } label: {
-                            VStack(alignment: .leading, spacing: 7) {
-                                CachedArtworkView(url: track.highResArtworkURL, cornerRadius: 16)
-                                    .frame(width: 132, height: 132)
-                                    .shadow(color: .black.opacity(0.32), radius: 10, y: 5)
-                                Text(track.title)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                Text(track.artist)
-                                    .font(.caption2)
+                            VStack(alignment: .leading, spacing: 8) {
+                                CachedArtworkView(
+                                    url: track.highResArtworkURL,
+                                    cornerRadius: 14,
+                                    maxPixelSize: 340,
+                                    showPlayBadge: true
+                                )
+                                .frame(width: 154, height: 154)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(track.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+
+                                    HStack(spacing: 4) {
+                                        Text(track.artist)
+                                            .lineLimit(1)
+                                        if !track.formattedDuration.isEmpty {
+                                            Text("• \(track.formattedDuration)")
+                                        }
+                                    }
+                                    .font(.caption)
                                     .foregroundStyle(AuralysTheme.textSecondary)
-                                    .lineLimit(1)
+                                }
                             }
-                            .frame(width: 132, alignment: .leading)
+                            .frame(width: 154, alignment: .leading)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
             }
         }
     }
@@ -192,27 +272,34 @@ struct HomeView: View {
                 if let subtitle = shelf.subtitle {
                     Text(subtitle.uppercased())
                         .font(.caption2.weight(.bold))
-                        .tracking(0.9)
+                        .tracking(0.8)
                         .foregroundStyle(AuralysTheme.accentCyan)
                 }
                 Text(shelf.title)
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.white)
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
 
             if shelf.layout == .quickPicksTracks && !shelf.tracks.isEmpty {
-                VStack(spacing: 4) {
-                    ForEach(shelf.tracks.prefix(6)) { track in
+                VStack(spacing: 2) {
+                    ForEach(shelf.tracks.prefix(5)) { track in
                         TrackRowView(track: track) {
                             player.play(track: track, inQueue: shelf.tracks)
                         }
                     }
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(AuralysTheme.cardSurface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(AuralysTheme.hairlineBorder, lineWidth: 0.6)
+                )
                 .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .liquidGlass(.rounded(22))
-                .padding(.horizontal, 20)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 14) {
@@ -222,9 +309,13 @@ struct HomeView: View {
                                 player.play(track: track, inQueue: shelf.tracks)
                             } label: {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    CachedArtworkView(url: track.highResArtworkURL, cornerRadius: 18)
-                                        .frame(width: 156, height: 156)
-                                        .shadow(color: .black.opacity(0.32), radius: 12, y: 6)
+                                    CachedArtworkView(
+                                        url: track.highResArtworkURL,
+                                        cornerRadius: 14,
+                                        maxPixelSize: 320,
+                                        showPlayBadge: true
+                                    )
+                                    .frame(width: 150, height: 150)
                                     Text(track.title)
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.white)
@@ -234,7 +325,7 @@ struct HomeView: View {
                                         .foregroundStyle(AuralysTheme.textSecondary)
                                         .lineLimit(1)
                                 }
-                                .frame(width: 156, alignment: .leading)
+                                .frame(width: 150, alignment: .leading)
                             }
                             .buttonStyle(.plain)
                         }
@@ -244,54 +335,15 @@ struct HomeView: View {
                                 Haptics.light()
                                 onSelectCollection(col)
                             } label: {
-                                CollectionCardView(item: col)
+                                CollectionCardView(item: col, width: 150, showPlayBadge: false)
                             }
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 16)
                 }
             }
         }
-    }
-
-    // MARK: - Loading & Error
-
-    private var loadingStateView: some View {
-        VStack(spacing: 14) {
-            ProgressView()
-                .tint(AuralysTheme.accentCyan)
-                .scaleEffect(1.2)
-            Text("Loading YouTube Music feed...")
-                .font(.subheadline)
-                .foregroundStyle(AuralysTheme.textSecondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 64)
-    }
-
-    private func errorStateView(message: String) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: "wifi.exclamationmark")
-                .font(.system(size: 36))
-                .foregroundStyle(AuralysTheme.accentCyan)
-            Text("Couldn't load Home feed")
-                .font(.headline)
-                .foregroundStyle(.white)
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(AuralysTheme.textSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
-            Button("Retry") {
-                Task { await loadHomeFeed(force: true) }
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(AuralysTheme.accentCyan)
-            .foregroundStyle(.black)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
     }
 
     private func loadHomeFeed(force: Bool) async {
@@ -301,8 +353,7 @@ struct HomeView: View {
         defer { isLoading = false }
 
         do {
-            let loaded = try await YTMusicClient.shared.fetchHome(session: authManager.session)
-            shelves = loaded
+            shelves = try await YTMusicClient.shared.fetchHome(session: authManager.session)
         } catch {
             errorMessage = error.localizedDescription
         }

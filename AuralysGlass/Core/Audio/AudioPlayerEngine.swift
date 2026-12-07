@@ -19,6 +19,7 @@ final class AudioPlayerEngine {
     private(set) var playbackError: String?
     private(set) var activeStreamBadge: String = "AAC"
     private(set) var isPlayingOffline = false
+    private(set) var sponsorBlockNotice: String?
 
     // MARK: - Lyrics & Like State
     private(set) var currentLyrics: TrackLyrics?
@@ -26,13 +27,33 @@ final class AudioPlayerEngine {
     private(set) var likedTrackIDs: Set<String> = []
     private(set) var recentlyPlayed: [Track] = []
 
-    // MARK: - Modes & Preferences
+    // MARK: - Metrolist Audio & Playback Controls
     var isShuffleEnabled = false
     var repeatMode: RepeatMode = .off
     var autoplayEnabled = true
+    var autoSyncAccount = true {
+        didSet { UserDefaults.standard.set(autoSyncAccount, forKey: "aurora_auto_sync") }
+    }
+    var sponsorBlockEnabled = true {
+        didSet { UserDefaults.standard.set(sponsorBlockEnabled, forKey: "aurora_sponsorblock") }
+    }
+    var playbackRate: Float = 1.0 {
+        didSet {
+            UserDefaults.standard.set(playbackRate, forKey: "aurora_playback_rate")
+            applyRateAndPitch()
+        }
+    }
+    /// When true, changing speed also shifts pitch (authentic Slowed / Sped Up sound via `.varispeed`)!
+    var pitchShiftWithSpeed: Bool = false {
+        didSet {
+            UserDefaults.standard.set(pitchShiftWithSpeed, forKey: "aurora_pitch_shift")
+            applyRateAndPitch()
+        }
+    }
+    var lyricsTimingOffsetSeconds: Double = 0.0
     var preferredQuality: AudioQuality = .high {
         didSet {
-            UserDefaults.standard.set(preferredQuality.rawValue, forKey: "auralys_audio_quality")
+            UserDefaults.standard.set(preferredQuality.rawValue, forKey: "aurora_audio_quality")
         }
     }
     var isPlayerExpanded = false
@@ -49,16 +70,33 @@ final class AudioPlayerEngine {
     private var routeChangeObserver: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
     private var lyricsTask: Task<Void, Never>?
+    private var sponsorSegments: [SponsorBlockSegment] = []
+    private var lastSkippedSegmentEnd: Double = -1
+    private var prefetchedNextTrackID: String?
     private var artworkImageCache: UIImage?
 
     private weak var authManager: YTMusicAuthManager?
     private weak var downloadManager: OfflineDownloadManager?
+    private weak var statsManager: ListeningStatsManager?
 
     init() {
-        if let saved = UserDefaults.standard.string(forKey: "auralys_audio_quality"),
+        let defaults = UserDefaults.standard
+        if let saved = defaults.string(forKey: "aurora_audio_quality"),
            let parsed = AudioQuality(rawValue: saved) {
             self.preferredQuality = parsed
         }
+        if defaults.object(forKey: "aurora_sponsorblock") != nil {
+            self.sponsorBlockEnabled = defaults.bool(forKey: "aurora_sponsorblock")
+        }
+        if defaults.object(forKey: "aurora_auto_sync") != nil {
+            self.autoSyncAccount = defaults.bool(forKey: "aurora_auto_sync")
+        }
+        let savedRate = defaults.float(forKey: "aurora_playback_rate")
+        if savedRate >= 0.5 && savedRate <= 2.0 {
+            self.playbackRate = savedRate
+        }
+        self.pitchShiftWithSpeed = defaults.bool(forKey: "aurora_pitch_shift")
+
         configureAudioSession()
         configureTimeObserver()
         configureRemoteCommands()
@@ -66,12 +104,22 @@ final class AudioPlayerEngine {
         loadRecentlyPlayed()
     }
 
-    func attach(authManager: YTMusicAuthManager, downloadManager: OfflineDownloadManager) {
+    func attach(
+        authManager: YTMusicAuthManager,
+        downloadManager: OfflineDownloadManager,
+        statsManager: ListeningStatsManager
+    ) {
         self.authManager = authManager
         self.downloadManager = downloadManager
+        self.statsManager = statsManager
     }
 
     // MARK: - Public Controls
+
+    func applyMoodPreset(_ preset: PlaybackMoodPreset) {
+        pitchShiftWithSpeed = preset.pitchShiftEnabled
+        playbackRate = preset.rate
+    }
 
     func play(track: Track, inQueue newQueue: [Track]? = nil) {
         if let newQueue, !newQueue.isEmpty {
@@ -101,7 +149,8 @@ final class AudioPlayerEngine {
             isPlaying = false
         } else {
             configureAudioSession()
-            player.play()
+            applyRateAndPitch()
+            player.playImmediately(atRate: playbackRate)
             isPlaying = true
         }
         updateNowPlayingPlaybackInfo()
@@ -235,7 +284,7 @@ final class AudioPlayerEngine {
             likedTrackIDs.insert(track.id)
         }
 
-        guard let session = authManager?.session, session.isValid else { return }
+        guard autoSyncAccount, let session = authManager?.session, session.isValid else { return }
         do {
             try await YTMusicClient.shared.setLikeStatus(
                 videoId: track.id,
@@ -243,7 +292,6 @@ final class AudioPlayerEngine {
                 session: session
             )
         } catch {
-            // Keep optimistic state if offline, revert only on explicit auth failure
             if case YTMusicError.notAuthenticated = error {
                 if currentlyLiked { likedTrackIDs.insert(track.id) }
                 else { likedTrackIDs.remove(track.id) }
@@ -286,12 +334,17 @@ final class AudioPlayerEngine {
 
         currentTrack = track
         playbackError = nil
+        sponsorBlockNotice = nil
+        sponsorSegments = []
+        lastSkippedSegmentEnd = -1
+        prefetchedNextTrackID = nil
         isBuffering = true
         currentTime = 0
         duration = max(track.durationSeconds, 0)
         currentLyrics = nil
         artworkImageCache = nil
         recordRecentlyPlayed(track)
+        statsManager?.recordTrackPlay(track)
         updateNowPlayingMetadata(track: track, artworkImage: nil)
 
         // Fetch lyrics concurrently
@@ -306,10 +359,19 @@ final class AudioPlayerEngine {
             }
         }
 
-        // Fetch artwork for Lock Screen & Control Center
+        // Fetch SponsorBlock non-music segments concurrently (Metrolist feature)
+        if sponsorBlockEnabled {
+            Task { [weak self] in
+                let segs = await SponsorBlockService.shared.segments(for: track.id)
+                guard let self, self.currentTrack?.id == track.id else { return }
+                self.sponsorSegments = segs
+            }
+        }
+
+        // Fetch Lock Screen artwork concurrently
         Task { [weak self] in
             guard let self, let artURL = track.highResArtworkURL else { return }
-            if let img = await ImageCacheStore.shared.image(for: artURL),
+            if let img = await ImageCacheStore.shared.image(for: artURL, maxPixelSize: 600),
                self.currentTrack?.id == track.id {
                 self.artworkImageCache = img
                 self.updateNowPlayingMetadata(track: track, artworkImage: img)
@@ -347,15 +409,15 @@ final class AudioPlayerEngine {
 
                 if Task.isCancelled { return }
 
+                playerItem.audioTimePitchAlgorithm = self.pitchShiftWithSpeed ? .varispeed : .spectral
                 self.configureAudioSession()
                 self.player.automaticallyWaitsToMinimizeStalling = true
                 self.player.replaceCurrentItem(with: playerItem)
-                self.player.play()
+                self.player.playImmediately(atRate: self.playbackRate)
                 self.isPlaying = true
                 self.isBuffering = false
                 self.updateNowPlayingPlaybackInfo()
 
-                // Pre-populate autoplay queue if user started a single track
                 if self.queue.count <= 1 && self.autoplayEnabled {
                     Task {
                         await self.prefetchAutoplayIfSingle(from: track)
@@ -369,6 +431,14 @@ final class AudioPlayerEngine {
                 }
             }
         }
+    }
+
+    private func applyRateAndPitch() {
+        player.currentItem?.audioTimePitchAlgorithm = pitchShiftWithSpeed ? .varispeed : .spectral
+        if isPlaying {
+            player.rate = playbackRate
+        }
+        updateNowPlayingPlaybackInfo()
     }
 
     private func prefetchAutoplayIfSingle(from track: Track) async {
@@ -385,7 +455,7 @@ final class AudioPlayerEngine {
                 queue.append(contentsOf: additions.prefix(20))
             }
         } catch {
-            // Silent fallback — radio autoplay is best-effort
+            // Best-effort autoplay prefetch
         }
     }
 
@@ -418,13 +488,15 @@ final class AudioPlayerEngine {
     }
 
     private func configureTimeObserver() {
-        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
+        let interval = CMTime(seconds: 0.35, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             Task { @MainActor in
                 guard let self else { return }
                 let sec = time.seconds
                 if sec.isFinite && sec >= 0 {
                     self.currentTime = sec
+                    self.checkSponsorBlockSkip(at: sec)
+                    self.prefetchNextTrackStreamIfNeeded(at: sec)
                 }
                 if let itemDuration = self.player.currentItem?.duration.seconds,
                    itemDuration.isFinite && itemDuration > 0 {
@@ -436,6 +508,37 @@ final class AudioPlayerEngine {
                     self.isPlaying = true
                 }
             }
+        }
+    }
+
+    private func checkSponsorBlockSkip(at seconds: Double) {
+        guard sponsorBlockEnabled, !sponsorSegments.isEmpty else { return }
+        for seg in sponsorSegments {
+            if seconds >= seg.startSeconds && seconds < seg.endSeconds - 0.5 && abs(lastSkippedSegmentEnd - seg.endSeconds) > 0.5 {
+                lastSkippedSegmentEnd = seg.endSeconds
+                seek(to: seg.endSeconds)
+                sponsorBlockNotice = "Melewati segmen \(seg.category)"
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 2_600_000_000)
+                    self?.sponsorBlockNotice = nil
+                }
+                break
+            }
+        }
+    }
+
+    /// Pre-resolves the next queued song's stream URL 20 seconds before track end for zero-lag transition!
+    private func prefetchNextTrackStreamIfNeeded(at seconds: Double) {
+        guard duration > 30, duration - seconds <= 20 else { return }
+        let nextIdx = currentIndex + 1
+        guard nextIdx < queue.count else { return }
+        let nextTrack = queue[nextIdx]
+        guard prefetchedNextTrackID != nextTrack.id else { return }
+        prefetchedNextTrackID = nextTrack.id
+        let quality = preferredQuality
+        let session = authManager?.session
+        Task {
+            await StreamExtractor.shared.prefetch(videoId: nextTrack.id, quality: quality, session: session)
         }
     }
 
@@ -523,7 +626,7 @@ final class AudioPlayerEngine {
                     self.updateNowPlayingPlaybackInfo()
                 case .ended:
                     if shouldResume {
-                        self.player.play()
+                        self.player.playImmediately(atRate: self.playbackRate)
                         self.isPlaying = true
                         self.updateNowPlayingPlaybackInfo()
                     }
@@ -553,7 +656,7 @@ final class AudioPlayerEngine {
     private func handleTrackEnded() {
         if repeatMode == .one {
             seek(to: 0)
-            player.play()
+            player.playImmediately(atRate: playbackRate)
             isPlaying = true
             updateNowPlayingPlaybackInfo()
         } else {
@@ -567,7 +670,7 @@ final class AudioPlayerEngine {
             MPMediaItemPropertyArtist: track.artist,
             MPMediaItemPropertyPlaybackDuration: max(duration, track.durationSeconds),
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(playbackRate) : 0.0
         ]
         if let album = track.album {
             info[MPMediaItemPropertyAlbumTitle] = album
@@ -585,29 +688,30 @@ final class AudioPlayerEngine {
         updateNowPlayingMetadata(track: track, artworkImage: artworkImageCache)
     }
 
-    // MARK: - Local Recent History
+    // MARK: - Local Recent History & Preview Mode
 
     func loadDemoPreviewStateIfRequested() {
         let args = ProcessInfo.processInfo.arguments
         guard args.contains("--preview-demo") else { return }
 
-        let demoTrack = Track(
-            id: "khnokW3Mw24",
-            title: "Instant Crush (feat. Julian Casablancas)",
-            artist: "Daft Punk",
-            album: "Random Access Memories",
-            durationSeconds: 337,
-            thumbnailURL: URL(string: "https://i.ytimg.com/vi/khnokW3Mw24/hqdefault.jpg")
-        )
-        currentTrack = demoTrack
-        queue = [demoTrack]
+        let demoTracks: [Track] = [
+            Track(id: "khnokW3Mw24", title: "Instant Crush (feat. Julian Casablancas)", artist: "Daft Punk", album: "Random Access Memories", durationSeconds: 337, thumbnailURL: URL(string: "https://i.ytimg.com/vi/khnokW3Mw24/hqdefault.jpg")),
+            Track(id: "4NRXx6U8ABQ", title: "Blinding Lights (Slowed)", artist: "The Weeknd", durationSeconds: 200, thumbnailURL: URL(string: "https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg")),
+            Track(id: "DyDfgMOUjCI", title: "bad guy (Sped Up)", artist: "Billie Eilish", durationSeconds: 194, thumbnailURL: URL(string: "https://i.ytimg.com/vi/DyDfgMOUjCI/hqdefault.jpg")),
+            Track(id: "kJQP7kiw5Fk", title: "Despacito", artist: "Luis Fonsi", durationSeconds: 282, thumbnailURL: URL(string: "https://i.ytimg.com/vi/kJQP7kiw5Fk/hqdefault.jpg")),
+            Track(id: "JGwWNGJdvx8", title: "Shape of You (Slowed)", artist: "Ed Sheeran", durationSeconds: 233, thumbnailURL: URL(string: "https://i.ytimg.com/vi/JGwWNGJdvx8/hqdefault.jpg")),
+            Track(id: "2Vv-BfVoq4g", title: "Perfect (Slowed + Reverb)", artist: "Ed Sheeran", durationSeconds: 263, thumbnailURL: URL(string: "https://i.ytimg.com/vi/2Vv-BfVoq4g/hqdefault.jpg"))
+        ]
+        recentlyPlayed = demoTracks
+        currentTrack = demoTracks[0]
+        queue = demoTracks
         currentIndex = 0
         duration = 337
         currentTime = 94
         isPlaying = true
         isBuffering = false
         activeStreamBadge = "AAC 128K"
-        likedTrackIDs.insert(demoTrack.id)
+        likedTrackIDs.insert(demoTracks[0].id)
         currentLyrics = TrackLyrics(
             lines: [
                 LyricLine(id: 0, timeSeconds: 78, text: "I didn't want to be the one to forget"),
@@ -632,12 +736,12 @@ final class AudioPlayerEngine {
             recentlyPlayed = Array(recentlyPlayed.prefix(25))
         }
         if let data = try? JSONEncoder().encode(recentlyPlayed) {
-            UserDefaults.standard.set(data, forKey: "auralys_recent_tracks")
+            UserDefaults.standard.set(data, forKey: "aurora_recent_tracks")
         }
     }
 
     private func loadRecentlyPlayed() {
-        guard let data = UserDefaults.standard.data(forKey: "auralys_recent_tracks"),
+        guard let data = UserDefaults.standard.data(forKey: "aurora_recent_tracks"),
               let decoded = try? JSONDecoder().decode([Track].self, from: data) else {
             return
         }

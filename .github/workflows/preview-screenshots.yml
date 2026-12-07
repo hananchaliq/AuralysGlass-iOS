@@ -1,11 +1,11 @@
-name: Capture iPhone Simulator Preview Screenshots
+name: Capture Aurora iPhone Simulator Previews
 
 on:
   workflow_dispatch:
 
 jobs:
   screenshots:
-    name: Render Real iOS Simulator Previews
+    name: Render Aurora iOS Simulator Previews
     runs-on: macos-latest
 
     steps:
@@ -25,7 +25,7 @@ jobs:
           brew install xcodegen
           xcodegen generate
 
-      - name: Build for iOS Simulator
+      - name: Build Aurora for iOS Simulator
         run: |
           SIM_ID=$(xcrun simctl list devices available iPhone --json | python3 -c "
           import sys, json
@@ -38,8 +38,8 @@ jobs:
           ")
           echo "SIM_ID=$SIM_ID" >> $GITHUB_ENV
           xcodebuild build \
-            -project AuralysGlass.xcodeproj \
-            -scheme AuralysGlass \
+            -project Aurora.xcodeproj \
+            -scheme Aurora \
             -configuration Debug \
             -sdk iphonesimulator \
             -destination "platform=iOS Simulator,id=$SIM_ID" \
@@ -48,7 +48,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=YES
 
-      - name: Boot Simulator & Capture Screenshots
+      - name: Boot Simulator & Capture All Aurora Screens
         run: |
           mkdir -p previews
           xcrun simctl boot "$SIM_ID" || true
@@ -56,29 +56,30 @@ jobs:
           xcrun simctl ui "$SIM_ID" appearance dark
           xcrun simctl status_bar "$SIM_ID" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
 
-          APP_PATH="build/DerivedData/Build/Products/Debug-iphonesimulator/AuralysGlass.app"
+          APP_PATH="build/DerivedData/Build/Products/Debug-iphonesimulator/Aurora.app"
           xcrun simctl install "$SIM_ID" "$APP_PATH"
 
           capture() {
             local filename="$1"
             shift
-            xcrun simctl terminate "$SIM_ID" com.auralys.glass || true
+            xcrun simctl terminate "$SIM_ID" com.aurora.music || true
             sleep 1
-            xcrun simctl launch "$SIM_ID" com.auralys.glass "$@"
-            sleep 6
+            xcrun simctl launch "$SIM_ID" com.aurora.music "$@"
+            sleep 7
             xcrun simctl io "$SIM_ID" screenshot "previews/$filename"
           }
 
-          capture "01_home_liquid_glass.png" --preview-demo --preview-tab home
-          capture "02_explore_liquid_glass.png" --preview-demo --preview-tab explore
-          capture "03_full_player.png" --preview-demo --preview-player
-          capture "04_karaoke_lyrics.png" --preview-demo --preview-lyrics
+          capture "01_beranda.png" --preview-demo --preview-tab beranda
+          capture "02_cari.png" --preview-demo --preview-tab cari
+          capture "03_pustaka.png" --preview-demo --preview-tab pustaka
+          capture "04_kamu.png" --preview-demo --preview-tab kamu
+          capture "05_player.png" --preview-demo --preview-player
 
           ls -lh previews/
 
-      - name: Upload Preview Screenshots Artifact
+      - name: Upload Aurora Previews Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AuralysGlass-Preview-Screenshots
+          name: Aurora-Preview-Screenshots
           path: previews/*.png
           retention-days: 14

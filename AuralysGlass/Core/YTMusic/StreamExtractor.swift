@@ -20,14 +20,13 @@ enum StreamExtractionError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unplayable(let reason):
-            return "Track unavailable: \(reason)"
+            return "Lagu tidak tersedia: \(reason)"
         case .noCompatibleAudioFormat:
-            return "No native iOS audio stream found for this track."
+            return "Stream audio iOS tidak ditemukan untuk lagu ini."
         }
     }
 }
 
-/// Pure format selector exposed for unit testing.
 enum AudioStreamSelector {
     struct AdaptiveFormatCandidate: Sendable {
         let itag: Int
@@ -36,7 +35,6 @@ enum AudioStreamSelector {
         let bitrate: Int
     }
 
-    /// Selects the best iOS `AVPlayer`-native `audio/mp4` (M4A / AAC) candidate for the requested quality.
     static func selectBestCandidate(
         from candidates: [AdaptiveFormatCandidate],
         quality: AudioQuality
@@ -72,7 +70,7 @@ enum AudioStreamSelector {
     }
 }
 
-/// Extracts direct, ad-free audio streams from YouTube InnerTube using multi-client fallback.
+/// Metrolist-inspired multi-client ad-free stream extractor with pre-fetch caching.
 actor StreamExtractor {
     static let shared = StreamExtractor()
 
@@ -82,6 +80,14 @@ actor StreamExtractor {
 
     func clearCache() {
         cache.removeAll()
+    }
+
+    func cachedTrackCount() -> Int {
+        cache.count
+    }
+
+    func prefetch(videoId: String, quality: AudioQuality, session: YTMusicSession?) async {
+        _ = try? await resolveStream(videoId: videoId, quality: quality, session: session, forceRefresh: false)
     }
 
     func resolveStream(
@@ -95,10 +101,11 @@ actor StreamExtractor {
             return cached
         }
 
-        // Order verified live against YouTube InnerTube:
-        // 1) IOS (authenticated if signed in, then anonymous) returns unciphered direct audio/mp4 (AAC 128k / HE-AAC 48k)
-        // 2) IOS_MUSIC (when signed in)
-        // 3) ANDROID_VR fallback
+        // Metrolist fallback cascade tuned for native iOS AVPlayer audio/mp4 & HLS:
+        // 1) IOS (signed-in -> anonymous)
+        // 2) IOS_MUSIC (signed-in)
+        // 3) ANDROID_VR
+        // 4) TVHTML5_SIMPLY_EMBEDDED_PLAYER
         var attempts: [(InnerTubeClientProfile, YTMusicSession?)] = []
         if let session, session.isValid {
             attempts.append((.ios, session))
@@ -106,8 +113,9 @@ actor StreamExtractor {
         }
         attempts.append((.ios, nil))
         attempts.append((.androidVR, session))
+        attempts.append((.tvEmbedded, session))
 
-        var lastReason = "Unable to resolve playback stream."
+        var lastReason = "Gagal memuat stream audio."
 
         for (profile, attemptSession) in attempts {
             do {
@@ -140,13 +148,11 @@ actor StreamExtractor {
                               let mime = fmt["mimeType"] as? String else {
                             return nil
                         }
-                        let itag = fmt["itag"] as? Int ?? 0
-                        let bitrate = fmt["bitrate"] as? Int ?? 0
                         return AudioStreamSelector.AdaptiveFormatCandidate(
-                            itag: itag,
+                            itag: fmt["itag"] as? Int ?? 0,
                             url: url,
                             mimeType: mime,
-                            bitrate: bitrate
+                            bitrate: fmt["bitrate"] as? Int ?? 0
                         )
                     }
 

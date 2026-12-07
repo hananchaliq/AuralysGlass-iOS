@@ -10,7 +10,7 @@ struct RootTabContainerView: View {
            let tab = AppTab(rawValue: args[idx + 1]) {
             return tab
         }
-        return .home
+        return .beranda
     }()
     @State private var navigationPath = NavigationPath()
     @State private var pendingMoodQuery = ""
@@ -20,10 +20,7 @@ struct RootTabContainerView: View {
         @Bindable var bindableAuth = authManager
 
         ZStack(alignment: .bottom) {
-            AmbientMeshBackground(
-                artworkURL: player.currentTrack?.highResArtworkURL,
-                intensity: 0.65
-            )
+            AuralysTheme.obsidianBase.ignoresSafeArea()
 
             NavigationStack(path: $navigationPath) {
                 tabContent
@@ -32,6 +29,14 @@ struct RootTabContainerView: View {
                         switch route {
                         case .collection(let item):
                             PlaylistDetailView(collection: item)
+                        case .localPlaylist(let playlist):
+                            LocalPlaylistDetailView(playlist: playlist)
+                        case .history:
+                            ListeningHistoryView()
+                        case .stats:
+                            StatsRecapView()
+                        case .audioFX:
+                            AudioFXControlView()
                         case .settings:
                             SettingsView()
                         }
@@ -39,7 +44,7 @@ struct RootTabContainerView: View {
             }
             .tint(AuralysTheme.accentCyan)
 
-            // Signature iOS 27 Liquid Glass Floating Bottom Navbar & Mini-Player
+            // Pixel-matched Interactive Drag-Scrubbing Liquid Glass Bottom Dock + Marquee Mini-Player
             FloatingLiquidGlassBottomDock(
                 selectedTab: $selectedTab,
                 onExpandPlayer: {
@@ -64,41 +69,50 @@ struct RootTabContainerView: View {
     @ViewBuilder
     private var tabContent: some View {
         switch selectedTab {
-        case .home:
+        case .beranda:
             HomeView(
-                onSelectCollection: { item in
-                    navigationPath.append(AppRoute.collection(item))
-                },
-                onOpenSettings: {
-                    navigationPath.append(AppRoute.settings)
-                }
-            )
-        case .explore:
-            ExploreView(
                 onSelectCollection: { item in
                     navigationPath.append(AppRoute.collection(item))
                 },
                 onQuickSearchMood: { mood in
                     pendingMoodQuery = mood
-                    withAnimation(AuralysTheme.glassSpring) {
-                        selectedTab = .search
+                    withAnimation(AuralysTheme.navLensSpring) {
+                        selectedTab = .cari
                     }
-                }
-            )
-        case .library:
-            LibraryView(
-                onSelectCollection: { item in
-                    navigationPath.append(AppRoute.collection(item))
                 },
-                onOpenSettings: {
-                    navigationPath.append(AppRoute.settings)
+                onOpenStats: {
+                    navigationPath.append(AppRoute.stats)
                 }
             )
-        case .search:
+        case .cari:
             SearchView(
                 initialQuery: $pendingMoodQuery,
                 onSelectCollection: { item in
                     navigationPath.append(AppRoute.collection(item))
+                }
+            )
+        case .pustaka:
+            LibraryView(
+                onSelectCollection: { item in
+                    navigationPath.append(AppRoute.collection(item))
+                },
+                onSelectLocalPlaylist: { playlist in
+                    navigationPath.append(AppRoute.localPlaylist(playlist))
+                }
+            )
+        case .kamu:
+            ProfileHubView(
+                onOpenHistory: {
+                    navigationPath.append(AppRoute.history)
+                },
+                onOpenStats: {
+                    navigationPath.append(AppRoute.stats)
+                },
+                onOpenAudioFX: {
+                    navigationPath.append(AppRoute.audioFX)
+                },
+                onOpenSettings: {
+                    navigationPath.append(AppRoute.settings)
                 }
             )
         }

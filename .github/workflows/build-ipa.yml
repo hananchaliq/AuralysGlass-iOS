@@ -1,4 +1,4 @@
-name: Build Unsigned iOS IPA (Free macOS Cloud)
+name: Build Unsigned Aurora iOS IPA (Free macOS Cloud)
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-ipa:
-    name: Compile AuralysGlass.ipa
+    name: Compile Aurora.ipa
     runs-on: macos-latest
 
     steps:
@@ -53,8 +53,8 @@ jobs:
           if [ -n "$SIM_ID" ]; then
             echo "Testing on Simulator UDID: $SIM_ID"
             xcodebuild test \
-              -project AuralysGlass.xcodeproj \
-              -scheme AuralysGlass \
+              -project Aurora.xcodeproj \
+              -scheme Aurora \
               -destination "platform=iOS Simulator,id=$SIM_ID" \
               CODE_SIGN_IDENTITY="-" \
               CODE_SIGNING_REQUIRED=NO \
@@ -67,36 +67,35 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild archive \
-            -project AuralysGlass.xcodeproj \
-            -scheme AuralysGlass \
+            -project Aurora.xcodeproj \
+            -scheme Aurora \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -archivePath build/AuralysGlass.xcarchive \
+            -archivePath build/Aurora.xcarchive \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            AD_HOC_CODE_SIGNING_ALLOWED=YES
+            CODE_SIGNING_ALLOWED=NO
 
-      - name: Package Payload into installable .ipa
+      - name: Package Payload into installable Aurora-unsigned.ipa
         run: |
-          rm -rf Payload AuralysGlass-unsigned.ipa
+          rm -rf Payload Aurora-unsigned.ipa
           mkdir -p Payload
-          cp -R build/AuralysGlass.xcarchive/Products/Applications/AuralysGlass.app Payload/
-          zip -r -9 AuralysGlass-unsigned.ipa Payload
+          cp -R build/Aurora.xcarchive/Products/Applications/Aurora.app Payload/
+          zip -r -9 Aurora-unsigned.ipa Payload
           rm -rf Payload
-          ls -lh AuralysGlass-unsigned.ipa
+          ls -lh Aurora-unsigned.ipa
 
-      - name: Upload AuralysGlass-unsigned.ipa artifact
+      - name: Upload Aurora-unsigned.ipa artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AuralysGlass-iOS-IPA
-          path: AuralysGlass-unsigned.ipa
+          name: Aurora-iOS-IPA
+          path: Aurora-unsigned.ipa
           retention-days: 30
 
       - name: Attach .ipa to GitHub Release (on tag push)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: AuralysGlass-unsigned.ipa
+          files: Aurora-unsigned.ipa
           generate_release_notes: true
