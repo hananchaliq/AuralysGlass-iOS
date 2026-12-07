@@ -67,14 +67,14 @@ final class AudioEQTapProcessor: @unchecked Sendable {
             }
         )
 
-        var unmanagedTap: Unmanaged<MTAudioProcessingTap>?
+        var createdTap: MTAudioProcessingTap?
         let err = MTAudioProcessingTapCreate(
             kCFAllocatorDefault,
             &callbacks,
             kMTAudioProcessingTapCreationFlag_PostEffects,
-            &unmanagedTap
+            &createdTap
         )
-        guard err == noErr, let tap = unmanagedTap?.takeRetainedValue() else {
+        guard err == noErr, let tap = createdTap else {
             return nil
         }
 
