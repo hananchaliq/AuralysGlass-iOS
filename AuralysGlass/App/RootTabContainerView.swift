@@ -6,6 +6,7 @@ struct RootTabContainerView: View {
     @Environment(OfflineDownloadManager.self) private var downloadManager
     @Environment(ListeningStatsManager.self) private var statsManager
     @Environment(LiquidGlassConfig.self) private var glassConfig
+    @Environment(ListenTogetherManager.self) private var listenTogether
 
     @State private var selectedTab: AppTab
     @State private var navigationPath = NavigationPath()
@@ -74,9 +75,22 @@ struct RootTabContainerView: View {
                     .environment(downloadManager)
                     .environment(statsManager)
                     .environment(glassConfig)
+                    .environment(listenTogether)
                     .preferredColorScheme(.dark)
                 }
                 .ignoresSafeArea()
+
+                // Auvalys Floating Dynamic Island Live Lyrics Capsule (top of screen, non-intrusive)
+                if !ProcessInfo.processInfo.arguments.contains("--preview-demo") {
+                    VStack {
+                        DynamicIslandLyricsPill(onExpandPlayer: {
+                            player.isPlayerExpanded = true
+                        })
+                        .padding(.top, 4)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
 
                 // Layers 2, 3, 4: Bottom Dock Strip pinned cleanly to physical screen bottom
                 ZStack(alignment: .bottom) {
@@ -92,6 +106,7 @@ struct RootTabContainerView: View {
                         .environment(downloadManager)
                         .environment(statsManager)
                         .environment(glassConfig)
+                        .environment(listenTogether)
                         .preferredColorScheme(.dark)
                     }
                     .frame(width: width, height: stripHeight)

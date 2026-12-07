@@ -24,6 +24,26 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Aurora membutuhkan izin penyimpanan foto agar kamu dapat menyimpan Poster &amp; Kartu Story Lirik ke galeri.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Aurora membutuhkan akses jaringan lokal untuk fitur Dengar Bersama (Listen Together) secara real-time.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_aurora-sync._tcp</string>
+		<string>_aurora-sync._udp</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.aurora.music.sync</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>aurora-sync</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoadsInMedia</key>

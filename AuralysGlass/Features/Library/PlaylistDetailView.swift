@@ -58,7 +58,7 @@ struct PlaylistDetailView: View {
                             Button {
                                 guard let first = tracks.first else { return }
                                 Haptics.medium()
-                                player.play(track: first, inQueue: tracks)
+                                player.play(track: first, inQueue: tracks, fromPlaylist: true)
                             } label: {
                                 Label("Putar", systemImage: "play.fill")
                                     .font(.subheadline.weight(.bold))
@@ -128,7 +128,7 @@ struct PlaylistDetailView: View {
                         LazyVStack(spacing: 2) {
                             ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
                                 TrackRowView(track: track, indexNumber: index + 1) {
-                                    player.play(track: track, inQueue: tracks)
+                                    player.play(track: track, inQueue: tracks, fromPlaylist: true)
                                 }
                             }
                         }

@@ -354,6 +354,7 @@ struct HomeView: View {
 
         do {
             shelves = try await YTMusicClient.shared.fetchHome(session: authManager.session)
+            player.absorbPersonalizedHomeShelves(shelves)
         } catch {
             errorMessage = error.localizedDescription
         }

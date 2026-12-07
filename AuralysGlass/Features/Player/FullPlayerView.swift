@@ -1,14 +1,25 @@
 import SwiftUI
 
+private enum PlayerCenterMode: String, CaseIterable, Identifiable {
+    case cover = "Cover"
+    case lyrics = "Lirik"
+    case chords = "Chord"
+
+    var id: String { rawValue }
+}
+
 struct FullPlayerView: View {
     @Environment(AudioPlayerEngine.self) private var player
     @Environment(YTMusicAuthManager.self) private var authManager
     @Environment(OfflineDownloadManager.self) private var downloadManager
+    @Environment(ListenTogetherManager.self) private var listenTogether
     @Environment(\.dismiss) private var dismiss
 
-    @State private var showLyrics = ProcessInfo.processInfo.arguments.contains("--preview-lyrics")
+    @State private var centerMode: PlayerCenterMode = ProcessInfo.processInfo.arguments.contains("--preview-lyrics") ? .lyrics : .cover
     @State private var showQueueSheet = false
     @State private var showAudioFXSheet = false
+    @State private var showStoryCardSheet = false
+    @State private var showListenTogetherSheet = false
     @State private var isDraggingScrubber = false
     @State private var dragProgress: Double = 0
 
@@ -40,11 +51,41 @@ struct FullPlayerView: View {
                             .padding(.bottom, 6)
                     }
 
-                    if showLyrics {
-                        SyncedLyricsView()
-                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                    } else {
+                    // Auvalys 3-Mode Pill Switcher: Cover | Lirik Per-Kata | Chord Gitar
+                    HStack(spacing: 4) {
+                        ForEach(PlayerCenterMode.allCases) { mode in
+                            let active = centerMode == mode
+                            Button {
+                                Haptics.selection()
+                                withAnimation(AuralysTheme.glassSpring) {
+                                    centerMode = mode
+                                }
+                            } label: {
+                                Text(mode.rawValue)
+                                    .font(.caption.weight(active ? .bold : .semibold))
+                                    .foregroundStyle(active ? .black : .white.opacity(0.76))
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 6)
+                                    .background(active ? Color.white : Color.clear, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(3)
+                    .liquidGlass(.capsule)
+                    .padding(.bottom, 6)
+
+                    switch centerMode {
+                    case .cover:
                         artworkHeroSection(track: track)
+                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    case .lyrics:
+                        SyncedLyricsView(onOpenStoryCard: {
+                            showStoryCardSheet = true
+                        })
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    case .chords:
+                        GuitarChordsView(track: track)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     }
 
@@ -71,10 +112,22 @@ struct FullPlayerView: View {
                 }
             }
         }
-        .animation(AuralysTheme.glassSpring, value: showLyrics)
+        .animation(AuralysTheme.glassSpring, value: centerMode)
         .animation(AuralysTheme.glassSpring, value: player.sponsorBlockNotice)
         .sheet(isPresented: $showQueueSheet) {
             QueueSheetView()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showStoryCardSheet) {
+            if let track = player.currentTrack {
+                LyricStoryCardSheet(track: track, lyrics: player.currentLyrics)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            }
+        }
+        .sheet(isPresented: $showListenTogetherSheet) {
+            ListenTogetherSheet()
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -138,9 +191,24 @@ struct FullPlayerView: View {
 
             Menu {
                 Button {
+                    showStoryCardSheet = true
+                } label: {
+                    Label("Poster & Story Lirik", systemImage: "photo.on.rectangle.angled")
+                }
+
+                Button {
+                    showListenTogetherSheet = true
+                } label: {
+                    Label(
+                        listenTogether.isActive ? "Dengar Bersama (\(listenTogether.roomCode))" : "Dengar Bersama (Ruang Sync)",
+                        systemImage: "person.2.wave.2"
+                    )
+                }
+
+                Button {
                     showAudioFXSheet = true
                 } label: {
-                    Label("Tempo / Pitch (Slowed & Sped Up)", systemImage: "slider.vertical.3")
+                    Label("EQ 5-Band, Tempo & Crossfade", systemImage: "slider.vertical.3")
                 }
 
                 Menu("Timer Tidur") {
@@ -413,12 +481,12 @@ struct FullPlayerView: View {
                 Button {
                     Haptics.selection()
                     withAnimation(AuralysTheme.glassSpring) {
-                        showLyrics.toggle()
+                        centerMode = (centerMode == .lyrics) ? .cover : .lyrics
                     }
                 } label: {
-                    Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
+                    Image(systemName: centerMode == .lyrics ? "quote.bubble.fill" : "quote.bubble")
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(showLyrics ? AuralysTheme.accentCyan : .white.opacity(0.88))
+                        .foregroundStyle(centerMode == .lyrics ? AuralysTheme.accentCyan : .white.opacity(0.88))
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
                 }
@@ -427,21 +495,42 @@ struct FullPlayerView: View {
 
                 Button {
                     Haptics.light()
-                    showAudioFXSheet = true
+                    showStoryCardSheet = true
                 } label: {
-                    Image(systemName: "slider.vertical.3")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(player.playbackRate != 1.0 ? AuralysTheme.accentCyan : .white.opacity(0.88))
+                    Image(systemName: "sparkles.rectangle.stack")
+                        .font(.system(size: 17.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.88))
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Tempo dan Pitch FX")
+                .accessibilityLabel("Buat Poster Story Lirik")
 
-                AirPlayRoutePickerView()
-                    .frame(width: 44, height: 46)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel("AirPlay")
+                Button {
+                    Haptics.light()
+                    showListenTogetherSheet = true
+                } label: {
+                    Image(systemName: listenTogether.isActive ? "person.2.wave.2.fill" : "person.2.wave.2")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(listenTogether.isActive ? AuralysTheme.accentMint : .white.opacity(0.88))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dengar Bersama")
+
+                Button {
+                    Haptics.light()
+                    showAudioFXSheet = true
+                } label: {
+                    Image(systemName: "slider.vertical.3")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle((player.playbackRate != 1.0 || player.eqPreset != .flat) ? AuralysTheme.accentCyan : .white.opacity(0.88))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Ekualiser & Tempo FX")
 
                 Button {
                     Haptics.light()

@@ -19,6 +19,7 @@ actor OfflineStorageActor {
     private let folderURL: URL
     private let indexURL: URL
     private var records: [String: OfflineTrackRecord] = [:]
+    private var normalizedTrackIDs: Set<String> = []
 
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -57,6 +58,10 @@ actor OfflineStorageActor {
               FileManager.default.fileExists(atPath: url.path) else {
             return nil
         }
+        // Check & normalize previously downloaded YouTube fMP4 files at most once per session
+        if normalizedTrackIDs.insert(trackID).inserted {
+            MP4DurationNormalizer.normalizeFragmentedMP4File(at: url)
+        }
         return url
     }
 
@@ -75,6 +80,8 @@ actor OfflineStorageActor {
             try FileManager.default.removeItem(at: destination)
         }
         try FileManager.default.moveItem(at: tempURL, to: destination)
+        // Patch YouTube fMP4 moov/mdhd duration so Apple AVPlayer always reads exact 1.0x length
+        MP4DurationNormalizer.normalizeFragmentedMP4File(at: destination)
 
         let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path)
         let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
@@ -179,6 +186,7 @@ final class OfflineDownloadManager {
 
             let (tempURL, response) = try await URLSession.shared.download(for: request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                try? FileManager.default.removeItem(at: tempURL)
                 throw YTMusicError.networkFailure((response as? HTTPURLResponse)?.statusCode ?? 0)
             }
 

@@ -289,18 +289,46 @@ final class YTMusicClient: Sendable {
         return detail.tracks
     }
 
-    /// Fetches the signed-in user's YouTube Music listening history (`FEmusic_history`)
-    /// so Smart Shuffle prioritizes tracks the user has actually listened to & enjoys.
+    /// Fetches the signed-in user's YouTube Music listening history (`FEmusic_history`).
+    /// Falls back to personalized "Dengarkan lagi / Listen again" shelves on `FEmusic_home` only if `FEmusic_history` is empty
+    /// (avoiding duplicate `FEmusic_home` network calls on launch since `HomeView` also absorbs home shelves).
     func fetchHistory(session: YTMusicSession?) async throws -> [Track] {
         guard let session, session.isValid else {
             throw YTMusicError.notAuthenticated
         }
-        let json = try await post(
+
+        var combined: [Track] = []
+        var seen = Set<String>()
+
+        if let json = try? await post(
             endpoint: "browse",
             body: ["browseId": "FEmusic_history"],
             session: session
-        )
-        return InnerTubeParser.parseHistoryTracks(from: json)
+        ) {
+            for track in InnerTubeParser.parseHistoryTracks(from: json) {
+                if seen.insert(track.id).inserted {
+                    combined.append(track)
+                }
+            }
+        }
+
+        if combined.isEmpty, let shelves = try? await fetchHome(session: session) {
+            let replayKeywords = [
+                "dengarkan lagi", "listen again", "putar lagi", "pilihan cepat",
+                "quick picks", "dari perpustakaan", "from your library",
+                "favorit", "forgotten favorites", "sering diputar", "replay"
+            ]
+            for shelf in shelves {
+                let lowerTitle = shelf.title.lowercased()
+                if replayKeywords.contains(where: { lowerTitle.contains($0) }) {
+                    for track in shelf.tracks where seen.insert(track.id).inserted {
+                        combined.append(track)
+                    }
+                }
+            }
+        }
+
+        return combined
     }
 
     func fetchCollectionDetail(

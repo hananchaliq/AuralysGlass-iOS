@@ -200,6 +200,27 @@ final class ListeningStatsManager {
         return created
     }
 
+    /// Saves an already-matched imported playlist (e.g. Spotify Import) atomically without duplicate YT Music API calls.
+    func saveImportedPlaylist(
+        title: String,
+        tracks: [Track],
+        remotePlaylistId: String?
+    ) async -> LocalPlaylist {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalTitle = trimmed.isEmpty ? "Spotify Import" : trimmed
+        let created = LocalPlaylist(
+            id: remotePlaylistId ?? UUID().uuidString,
+            title: finalTitle,
+            tracks: tracks,
+            isSyncedWithYTMusic: remotePlaylistId != nil,
+            remotePlaylistId: remotePlaylistId,
+            createdAt: Date()
+        )
+        let blob = await storage.addLocalPlaylist(created)
+        apply(blob)
+        return created
+    }
+
     func addTrack(_ track: Track, to playlist: LocalPlaylist, session: YTMusicSession?) async {
         let blob = await storage.addTrack(track, toPlaylistID: playlist.id)
         apply(blob)

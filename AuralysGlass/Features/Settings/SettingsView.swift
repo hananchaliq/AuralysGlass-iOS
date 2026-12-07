@@ -54,7 +54,7 @@ struct SettingsView: View {
                                 Text(authManager.isSignedIn ? authManager.displayName : "Mode Tamu")
                                     .font(.headline)
                                     .foregroundStyle(.white)
-                                Text("Sinkronkan lagu disukai, pustaka, dan playlist")
+                                Text("Sinkronkan riwayat, lagu disukai, pustaka & playlist")
                                     .font(.caption)
                                     .foregroundStyle(AuralysTheme.textSecondary)
                             }
@@ -86,7 +86,7 @@ struct SettingsView: View {
                 }
 
                 // Tampilan & Optik Liquid Glass (iOS 26)
-                if matches("tampilan liquid glass refraksi chromatic blur bevel lensa optik") {
+                if matches("tampilan liquid glass refraksi chromatic blur bevel lensa optik dynamic island lirik") {
                     Section("Tampilan & Liquid Glass") {
                         Button {
                             Haptics.light()
@@ -104,12 +104,17 @@ struct SettingsView: View {
                                     .foregroundStyle(AuralysTheme.textTertiary)
                             }
                         }
+
+                        Toggle(isOn: $bindablePlayer.dynamicIslandLyricsEnabled) {
+                            Label("Dynamic Island Lirik Melayang", systemImage: "sparkles.tv")
+                        }
+                        .tint(AuralysTheme.accentCyan)
                     }
                     .listRowBackground(AuralysTheme.cardSurface)
                 }
 
                 // Suara dan Pemutaran
-                if matches("suara pemutaran audio kualitas autoplay sponsorblock tempo pitch") {
+                if matches("suara pemutaran audio kualitas autoplay sponsorblock tempo pitch crossfade eq") {
                     Section("Suara dan pemutaran") {
                         Picker("Kualitas Audio", selection: $bindablePlayer.preferredQuality) {
                             ForEach(AudioQuality.allCases) { quality in
@@ -118,7 +123,7 @@ struct SettingsView: View {
                         }
 
                         Toggle(isOn: $bindablePlayer.autoplayEnabled) {
-                            Label("Radio Putar Otomatis", systemImage: "infinity")
+                            Label("Radio Putar Otomatis (Smart YT Mix)", systemImage: "infinity")
                         }
                         .tint(AuralysTheme.accentCyan)
 
@@ -197,24 +202,24 @@ struct SettingsView: View {
                 }
 
                 // Tentang Aurora
-                if matches("tentang aurora versi metrolist") {
+                if matches("tentang aurora versi metrolist auvalys") {
                     Section("Tentang Aurora") {
                         HStack {
                             Text("Aplikasi")
                             Spacer()
-                            Text("Aurora v4.0 (iOS Liquid Glass)")
+                            Text("Aurora v5.0 (Auvalys + Liquid Glass)")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                         HStack {
                             Text("Core Engine")
                             Spacer()
-                            Text("Metrolist 2026 + 2-Pass Metal Optics • Ad-Free")
+                            Text("HLS Exact 1.0x • 2-Pass Metal • Ad-Free")
                                 .foregroundStyle(AuralysTheme.accentMint)
                         }
                         HStack {
-                            Text("Penyedia Lirik")
+                            Text("Fitur Kreatif")
                             Spacer()
-                            Text("LRCLIB + YouTube Music")
+                            Text("Karaoke • Chord • Story • Spotify • Sync")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                     }

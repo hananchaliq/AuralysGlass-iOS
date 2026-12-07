@@ -8,10 +8,49 @@ struct ListeningHistoryView: View {
 
     @State private var showClearAlert = false
 
+    private var ytHistory: [Track] {
+        player.combinedYTMusicHistory
+    }
+
     var body: some View {
         ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: 6) {
-                if statsManager.history.isEmpty {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if !ytHistory.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Riwayat & Favorit YouTube Music")
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(.white)
+                                Text("\(ytHistory.count) lagu tersinkron • Prioritas #1 Smart Shuffle")
+                                    .font(.caption)
+                                    .foregroundStyle(AuralysTheme.accentCyan)
+                            }
+                            Spacer()
+                            Button {
+                                Haptics.medium()
+                                player.playShuffled(tracks: ytHistory, fromPlaylist: false)
+                            } label: {
+                                Label("Acak", systemImage: "shuffle")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(Color.white, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        ForEach(ytHistory.prefix(35)) { track in
+                            TrackRowView(track: track) {
+                                player.play(track: track, inQueue: ytHistory)
+                            }
+                        }
+                    }
+                    .padding(.bottom, 8)
+                }
+
+                if statsManager.history.isEmpty && ytHistory.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "clock.arrow.circlepath")
                             .font(.system(size: 38))
@@ -19,13 +58,19 @@ struct ListeningHistoryView: View {
                         Text("Belum ada riwayat pemutaran")
                             .font(.headline)
                             .foregroundStyle(.white)
-                        Text("Lagu yang kamu putar di Aurora akan tercatat otomatis di sini.")
+                        Text("Masuk akun YouTube Music atau putar lagu di Aurora agar riwayat otomatis tersinkron di sini.")
                             .font(.caption)
                             .foregroundStyle(AuralysTheme.textSecondary)
+                            .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 64)
-                } else {
+                } else if !statsManager.history.isEmpty {
+                    Text("Baru Diputar di Perangkat")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.top, 4)
+
                     let tracks = statsManager.history.map(\.track)
                     ForEach(statsManager.history) { entry in
                         TrackRowView(track: entry.track) {
@@ -41,6 +86,14 @@ struct ListeningHistoryView: View {
         .background(AuralysTheme.obsidianBase.ignoresSafeArea())
         .navigationTitle("Riwayat")
         .navigationBarTitleDisplayMode(.large)
+        .refreshable {
+            await player.syncYTMusicAccountData()
+        }
+        .task {
+            if player.ytMusicHistory.isEmpty {
+                await player.syncYTMusicAccountData()
+            }
+        }
         .toolbar {
             if !statsManager.history.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -267,8 +320,105 @@ struct AudioFXControlView: View {
                 .padding(16)
                 .background(AuralysTheme.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
-                // Metrolist SponsorBlock & Lyrics Offset
+                // Auvalys 5-Band Graphic Equalizer & Headphone Profiles
                 VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("Ekualiser 5-Band & Profil Headphone")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text(player.eqPreset.rawValue)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(AuralysTheme.accentCyan)
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(AudioEQPreset.allCases.filter { $0 != .custom }) { preset in
+                                let active = player.eqPreset == preset
+                                Button {
+                                    Haptics.selection()
+                                    player.eqPreset = preset
+                                } label: {
+                                    Text(preset.rawValue)
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(active ? .black : .white)
+                                        .padding(.horizontal, 13)
+                                        .padding(.vertical, 8)
+                                        .background(active ? Color.white : AuralysTheme.cardSurfaceElevated, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    let bandLabels = ["60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz"]
+                    VStack(spacing: 10) {
+                        ForEach(0..<5, id: \.self) { idx in
+                            let val = player.eqBandsDB.indices.contains(idx) ? player.eqBandsDB[idx] : 0
+                            HStack(spacing: 10) {
+                                Text(bandLabels[idx])
+                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(AuralysTheme.textSecondary)
+                                    .frame(width: 44, alignment: .leading)
+
+                                Slider(
+                                    value: Binding(
+                                        get: { player.eqBandsDB.indices.contains(idx) ? player.eqBandsDB[idx] : 0 },
+                                        set: { newVal in
+                                            var updated = player.eqBandsDB.count == 5 ? player.eqBandsDB : [0, 0, 0, 0, 0]
+                                            updated[idx] = newVal
+                                            player.eqBandsDB = updated
+                                            player.eqPreset = .custom
+                                        }
+                                    ),
+                                    in: -10.0...10.0,
+                                    step: 0.5
+                                )
+                                .tint(AuralysTheme.accentCyan)
+
+                                Text(String(format: "%+.1f", val))
+                                    .font(.caption2.monospacedDigit().weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 36, alignment: .trailing)
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+                .background(AuralysTheme.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                // Crossfade & Metrolist SponsorBlock & Lyrics Offset
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("Crossfade Transisi Lagu")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text(player.crossfadeSeconds < 1.0 ? "Mati" : "\(Int(player.crossfadeSeconds)) dtk")
+                            .font(.caption.monospacedDigit().weight(.bold))
+                            .foregroundStyle(AuralysTheme.accentCyan)
+                    }
+
+                    Slider(value: $bindablePlayer.crossfadeSeconds, in: 0...8, step: 1)
+                        .tint(AuralysTheme.accentCyan)
+
+                    Divider().overlay(AuralysTheme.hairlineBorder)
+
+                    Toggle(isOn: $bindablePlayer.dynamicIslandLyricsEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Dynamic Island Lirik Melayang")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.white)
+                            Text("Tampilkan kapsul lirik aktif & waveform di bagian atas layar saat menjelajah.")
+                                .font(.caption2)
+                                .foregroundStyle(AuralysTheme.textSecondary)
+                        }
+                    }
+                    .tint(AuralysTheme.accentCyan)
+
+                    Divider().overlay(AuralysTheme.hairlineBorder)
+
                     Toggle(isOn: $bindablePlayer.sponsorBlockEnabled) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("SponsorBlock (Lewati Intro/Non-Musik)")
@@ -341,7 +491,7 @@ struct LocalPlaylistDetailView: View {
                     HStack(spacing: 12) {
                         Button {
                             Haptics.medium()
-                            player.play(track: playlist.tracks[0], inQueue: playlist.tracks)
+                            player.play(track: playlist.tracks[0], inQueue: playlist.tracks, fromPlaylist: true)
                         } label: {
                             Label("Putar", systemImage: "play.fill")
                                 .font(.subheadline.weight(.bold))

@@ -105,11 +105,94 @@ final class AuroraTests: XCTestCase {
         #EXT-X-STREAM-INF:BANDWIDTH=600000,AUDIO="234"
         https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/269/file/index.m3u8
         """
-        let extracted = AudioStreamSelector.extractAudioOnlyHLSURL(fromManifest: manifest)
+        let extractedHigh = AudioStreamSelector.extractAudioOnlyHLSURL(fromManifest: manifest, quality: .high)
         XCTAssertEqual(
-            extracted?.absoluteString,
+            extractedHigh?.absoluteString,
             "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/file/index.m3u8"
         )
+        let extractedSaver = AudioStreamSelector.extractAudioOnlyHLSURL(fromManifest: manifest, quality: .dataSaver)
+        XCTAssertEqual(
+            extractedSaver?.absoluteString,
+            "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/233/file/index.m3u8"
+        )
+    }
+
+    func testMP4DurationNormalizerZeroesFragmentedMoovDurationsOnly() {
+        func makeBox(_ type: String, payload: [UInt8]) -> [UInt8] {
+            let size = UInt32(8 + payload.count)
+            var out: [UInt8] = [
+                UInt8((size >> 24) & 0xFF), UInt8((size >> 16) & 0xFF),
+                UInt8((size >> 8) & 0xFF), UInt8(size & 0xFF)
+            ]
+            out.append(contentsOf: type.utf8)
+            out.append(contentsOf: payload)
+            return out
+        }
+
+        // Build synthetic YouTube fMP4 moov: mvhd(v0, dur=0x008F4004) + mvex + trak(tkhd + mdia(mdhd))
+        var mvhdPayload = [UInt8](repeating: 0, count: 24)
+        mvhdPayload[16] = 0x00; mvhdPayload[17] = 0x8F; mvhdPayload[18] = 0x40; mvhdPayload[19] = 0x04
+        var tkhdPayload = [UInt8](repeating: 0, count: 28)
+        tkhdPayload[20] = 0x00; tkhdPayload[21] = 0x8F; tkhdPayload[22] = 0x40; tkhdPayload[23] = 0x04
+        var mdhdPayload = [UInt8](repeating: 0, count: 24)
+        mdhdPayload[16] = 0x00; mdhdPayload[17] = 0x8F; mdhdPayload[18] = 0x40; mdhdPayload[19] = 0x04
+
+        let mdia = makeBox("mdia", payload: makeBox("mdhd", payload: mdhdPayload))
+        let trak = makeBox("trak", payload: makeBox("tkhd", payload: tkhdPayload) + mdia)
+        let mvex = makeBox("mvex", payload: [0, 0, 0, 0])
+        let moovFrag = makeBox("moov", payload: makeBox("mvhd", payload: mvhdPayload) + mvex + trak)
+        let ftyp = makeBox("ftyp", payload: Array("dash".utf8))
+
+        let (patched, didPatch) = MP4DurationNormalizer.normalizeFragmentedMP4Data(Data(ftyp + moovFrag))
+        XCTAssertTrue(didPatch)
+
+        // Running again must be idempotent (already zeroed)
+        let (_, didPatchTwice) = MP4DurationNormalizer.normalizeFragmentedMP4Data(patched)
+        XCTAssertFalse(didPatchTwice)
+
+        // Non-fragmented MP4 (without mvex) must NEVER be touched
+        let moovStandard = makeBox("moov", payload: makeBox("mvhd", payload: mvhdPayload) + trak)
+        let (_, patchedStandard) = MP4DurationNormalizer.normalizeFragmentedMP4Data(Data(ftyp + moovStandard))
+        XCTAssertFalse(patchedStandard)
+
+        // Verify v1 64-bit mvhd/mdhd zeroes duration at offset 24 WITHOUT clobbering mvhd.rate (offset 32 = 0x00010000)!
+        var mvhdV1 = [UInt8](repeating: 0, count: 40)
+        mvhdV1[0] = 1 // version 1
+        mvhdV1[24] = 0x00; mvhdV1[25] = 0x00; mvhdV1[26] = 0x00; mvhdV1[27] = 0x01
+        mvhdV1[28] = 0x00; mvhdV1[29] = 0x8F; mvhdV1[30] = 0x40; mvhdV1[31] = 0x04
+        mvhdV1[32] = 0x00; mvhdV1[33] = 0x01; mvhdV1[34] = 0x00; mvhdV1[35] = 0x00 // playback rate 1.0
+        let moovV1 = makeBox("moov", payload: makeBox("mvhd", payload: mvhdV1) + mvex)
+        let (patchedV1, didPatchV1) = MP4DurationNormalizer.normalizeFragmentedMP4Data(Data(ftyp + moovV1))
+        XCTAssertTrue(didPatchV1)
+        let v1Bytes = [UInt8](patchedV1)
+        // ftyp (12B) + moov header (8B) + mvhd header (8B) = 28 -> mvhd content starts at 28
+        XCTAssertEqual(Array(v1Bytes[(28 + 24)..<(28 + 32)]), [UInt8](repeating: 0, count: 8))
+        XCTAssertEqual(Array(v1Bytes[(28 + 32)..<(28 + 36)]), [0x00, 0x01, 0x00, 0x00], "mvhd v1 rate must stay 1.0")
+    }
+
+    func testGuitarChordTranspositionAndFretboardDiagrams() {
+        XCTAssertEqual(GuitarChordService.transpose(chord: "G/B", semitones: 2), "A/C#")
+        XCTAssertEqual(GuitarChordService.transpose(chord: "F#m7", semitones: -2), "Em7")
+        XCTAssertEqual(GuitarChordService.transpose(chord: "Bb", semitones: 2), "C")
+        XCTAssertEqual(GuitarChordService.recommendedEasyCCapo(forKey: "D", isMinor: false), 2)
+        XCTAssertEqual(GuitarChordService.diagram(for: "Am").frets, [-1, 0, 2, 2, 1, 0])
+    }
+
+    func testSpotifyImportURLAndEmbedParser() {
+        let target = SpotifyImportService.parseSpotifyTarget(
+            from: "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc123"
+        )
+        XCTAssertEqual(target?.kind, "playlist")
+        XCTAssertEqual(target?.id, "37i9dQZF1DXcBWIGoYBM5M")
+
+        let sampleHTML = """
+        <html><body><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"name":"Vibes Malam","trackList":[{"title":"Teh Hijau","subtitle":"Tulus"},{"title":"Instant Crush","subtitle":"Daft Punk"}]}}}}}}</script></body></html>
+        """
+        let preview = SpotifyImportService.parseEmbedHTML(sampleHTML)
+        XCTAssertEqual(preview.title, "Vibes Malam")
+        XCTAssertEqual(preview.seeds.count, 2)
+        XCTAssertEqual(preview.seeds[0].title, "Teh Hijau")
+        XCTAssertEqual(preview.seeds[0].artist, "Tulus")
     }
 
     func testVisitorDataExtractorParsesSWJSAndWatchConfig() {

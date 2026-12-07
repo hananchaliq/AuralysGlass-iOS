@@ -98,9 +98,14 @@ enum AudioStreamSelector {
         return candidates.first(where: { $0.mimeType.lowercased().contains("mp4") })
     }
 
-    /// Extracts the highest-quality audio-only HLS playlist URI from a YouTube master `.m3u8` manifest,
-    /// avoiding video segment downloads completely while keeping 100% native Apple CoreMedia compatibility.
-    static func extractAudioOnlyHLSURL(fromManifest manifest: String) -> URL? {
+    /// Extracts the audio-only HLS playlist URI from a YouTube master `.m3u8` manifest,
+    /// respecting `DEFAULT=YES` language tracks first and supporting relative URIs,
+    /// guaranteeing exact 1.0x duration in Apple CoreMedia (zero fMP4 2x duration bug!).
+    static func extractAudioOnlyHLSURL(
+        fromManifest manifest: String,
+        quality: AudioQuality = .high,
+        baseURL: URL? = nil
+    ) -> URL? {
         let lines = manifest.components(separatedBy: .newlines)
         var candidates: [(isDefault: Bool, isHigherBitrate: Bool, url: URL)] = []
 
@@ -110,20 +115,24 @@ enum AudioStreamSelector {
                 continue
             }
             let rawURI = String(line[uriRangeStart.upperBound..<uriRangeEnd])
-            guard let url = URL(string: rawURI) else { continue }
+            guard let url = URL(string: rawURI, relativeTo: baseURL)?.absoluteURL else { continue }
             let isDefault = line.contains("DEFAULT=YES")
-            // YouTube audio HLS groups often tag itag 140 (234/140) higher than 139 (233/139)
+            // YouTube audio HLS groups tag itag 234/140 (~128k AAC-LC) higher than 233/139 (~48k HE-AAC)
             let isHigher = rawURI.contains("/itag/140/") || rawURI.contains("/itag/234/") || line.contains("GROUP-ID=\"234\"")
             candidates.append((isDefault: isDefault, isHigherBitrate: isHigher, url: url))
         }
 
-        if let best = candidates.first(where: { $0.isHigherBitrate }) {
+        // Prefer DEFAULT=YES (original language) pool when present so dubbed tracks aren't chosen accidentally
+        let defaultPool = candidates.filter(\.isDefault)
+        let activePool = defaultPool.isEmpty ? candidates : defaultPool
+
+        if quality == .dataSaver, let low = activePool.first(where: { !$0.isHigherBitrate }) {
+            return low.url
+        }
+        if let best = activePool.first(where: { $0.isHigherBitrate }) {
             return best.url
         }
-        if let def = candidates.first(where: { $0.isDefault }) {
-            return def.url
-        }
-        return candidates.last?.url
+        return activePool.last?.url
     }
 
     static func parseExpiryDate(from url: URL) -> Date {
@@ -255,8 +264,39 @@ actor StreamExtractor {
                     continue
                 }
 
-                // 1) Direct adaptive audio/mp4 (itag 140 / 139 / 141)
+                // 1) PRIORITY #1 FOR STREAMING: Verified Audio-only HLS from master hlsManifestUrl
+                // Only appended if master manifest was actually fetched (HTTP 2xx) — never stalls on 403!
+                if let hlsRaw = streamingData["hlsManifestUrl"] as? String,
+                   let masterHLS = URL(string: hlsRaw),
+                   let audioHLS = await resolveAudioOnlyHLS(
+                       masterURL: masterHLS,
+                       quality: quality,
+                       userAgent: attempt.profile.userAgent
+                   ) {
+                    collected.append(
+                        ResolvedAudioStream(
+                            url: audioHLS,
+                            mimeType: "application/x-mpegURL",
+                            bitrate: quality == .dataSaver ? 48_000 : 128_000,
+                            expiresAt: Date().addingTimeInterval(2 * 3600),
+                            userAgent: attempt.profile.userAgent,
+                            isHLS: true,
+                            isProgressiveFallback: false,
+                            clientLabel: "\(attempt.label)-HLS"
+                        )
+                    )
+                }
+
+                // 2) Direct adaptive audio/mp4 (itag 140 / 139 — fallback for streaming & primary for offline M4A download)
                 if let adaptive = streamingData["adaptiveFormats"] as? [[String: Any]] {
+                    for fmt in adaptive {
+                        if detectedDuration == nil,
+                           let msStr = fmt["approxDurationMs"] as? String,
+                           let ms = Double(msStr), ms > 1000 {
+                            detectedDuration = ms / 1000.0
+                        }
+                    }
+
                     let candidates: [AudioStreamSelector.AdaptiveFormatCandidate] = adaptive.compactMap { fmt in
                         guard let rawURL = fmt["url"] as? String,
                               let url = URL(string: rawURL),
@@ -287,25 +327,6 @@ actor StreamExtractor {
                             )
                         }
                     }
-                }
-
-                // 2) Audio-only HLS fallback from master hlsManifestUrl (100% native CoreMedia)
-                if let hlsRaw = streamingData["hlsManifestUrl"] as? String,
-                   let masterHLS = URL(string: hlsRaw) {
-                    let audioHLS = await resolveAudioOnlyHLS(masterURL: masterHLS, userAgent: attempt.profile.userAgent)
-                    let chosenHLS = audioHLS ?? masterHLS
-                    collected.append(
-                        ResolvedAudioStream(
-                            url: chosenHLS,
-                            mimeType: "application/x-mpegURL",
-                            bitrate: 128_000,
-                            expiresAt: Date().addingTimeInterval(2 * 3600),
-                            userAgent: attempt.profile.userAgent,
-                            isHLS: true,
-                            isProgressiveFallback: false,
-                            clientLabel: "\(attempt.label)-HLS"
-                        )
-                    )
                 }
 
                 // 3) Progressive MP4 (itag 18 from IOS_PRODUCER — unlocks Made-for-Kids & restricted songs)
@@ -375,7 +396,7 @@ actor StreamExtractor {
         }
     }
 
-    private func resolveAudioOnlyHLS(masterURL: URL, userAgent: String) async -> URL? {
+    private func resolveAudioOnlyHLS(masterURL: URL, quality: AudioQuality, userAgent: String) async -> URL? {
         var req = URLRequest(url: masterURL)
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         do {
@@ -385,7 +406,7 @@ actor StreamExtractor {
                   let text = String(data: data, encoding: .utf8) else {
                 return nil
             }
-            return AudioStreamSelector.extractAudioOnlyHLSURL(fromManifest: text)
+            return AudioStreamSelector.extractAudioOnlyHLSURL(fromManifest: text, quality: quality, baseURL: masterURL)
         } catch {
             return nil
         }

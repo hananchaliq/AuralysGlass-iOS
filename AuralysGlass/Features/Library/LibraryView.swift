@@ -27,6 +27,7 @@ struct LibraryView: View {
     @State private var likedSongs: [Track] = []
     @State private var isLoading = false
     @State private var showCreatePlaylistSheet = false
+    @State private var showSpotifyImportSheet = false
     @State private var newPlaylistName = ""
     @State private var syncNewPlaylistToYT = true
     @State private var isCreatingPlaylist = false
@@ -59,10 +60,28 @@ struct LibraryView: View {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     // Header + Horizontal Filter Underline Tabs (Matches Frames 00:14-00:15)
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("Pustaka")
-                            .font(.system(size: 30, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 16)
+                        HStack {
+                            Text("Pustaka")
+                                .font(.system(size: 30, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                            Spacer()
+                            Button {
+                                Haptics.medium()
+                                showSpotifyImportSheet = true
+                            } label: {
+                                Label("Impor Spotify", systemImage: "arrow.down.doc.fill")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(Color(red: 0.12, green: 0.86, blue: 0.40))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(Color(red: 0.11, green: 0.73, blue: 0.33).opacity(0.16), in: Capsule())
+                                    .overlay(
+                                        Capsule().strokeBorder(Color(red: 0.12, green: 0.86, blue: 0.40).opacity(0.32), lineWidth: 0.8)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 16)
 
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 20) {
@@ -183,6 +202,11 @@ struct LibraryView: View {
         .sheet(isPresented: $showCreatePlaylistSheet) {
             createPlaylistSheet
                 .presentationDetents([.height(290)])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showSpotifyImportSheet) {
+            SpotifyImportSheet()
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
     }

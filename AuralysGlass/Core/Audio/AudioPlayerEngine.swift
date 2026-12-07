@@ -56,6 +56,26 @@ final class AudioPlayerEngine {
         }
     }
     var lyricsTimingOffsetSeconds: Double = 0.0
+    var crossfadeSeconds: Double = 0.0 {
+        didSet { UserDefaults.standard.set(crossfadeSeconds, forKey: "aurora_crossfade_sec") }
+    }
+    var eqPreset: AudioEQPreset = .flat {
+        didSet {
+            UserDefaults.standard.set(eqPreset.rawValue, forKey: "aurora_eq_preset")
+            if eqPreset != .custom {
+                eqBandsDB = eqPreset.bandsDB
+            }
+        }
+    }
+    var eqBandsDB: [Double] = [0, 0, 0, 0, 0] {
+        didSet {
+            UserDefaults.standard.set(eqBandsDB, forKey: "aurora_eq_bands")
+            AudioEQTapProcessor.shared.updateGains(eqBandsDB)
+        }
+    }
+    var dynamicIslandLyricsEnabled: Bool = false {
+        didSet { UserDefaults.standard.set(dynamicIslandLyricsEnabled, forKey: "aurora_dynamic_island") }
+    }
     var preferredQuality: AudioQuality = .high {
         didSet {
             UserDefaults.standard.set(preferredQuality.rawValue, forKey: "aurora_audio_quality")
@@ -63,6 +83,33 @@ final class AudioPlayerEngine {
         }
     }
     var isPlayerExpanded = false
+
+    /// Real-time active karaoke lyric line for Auvalys-style Dynamic Island floating capsule
+    var activeLyricLineText: String? {
+        guard let lyrics = currentLyrics, lyrics.isSynced, !lyrics.lines.isEmpty else { return nil }
+        let now = currentTime + 0.15 + lyricsTimingOffsetSeconds
+        var matched: String?
+        for line in lyrics.lines {
+            if let t = line.timeSeconds, t <= now {
+                matched = line.text
+            } else {
+                break
+            }
+        }
+        return matched
+    }
+
+    /// Combined YouTube Music account history (`FEmusic_history` + "Dengarkan lagi / Listen again" + Liked + Top local)
+    var combinedYTMusicHistory: [Track] {
+        var merged: [Track] = []
+        var seen = Set<String>()
+        for t in ytMusicHistory where seen.insert(t.id).inserted { merged.append(t) }
+        for t in syncedLikedSongs where seen.insert(t.id).inserted { merged.append(t) }
+        if let top = statsManager?.topTracks {
+            for stat in top where seen.insert(stat.track.id).inserted { merged.append(stat.track) }
+        }
+        return merged
+    }
 
     // MARK: - Sleep Timer
     private(set) var sleepTimerRemainingSeconds: Int?
@@ -98,6 +145,9 @@ final class AudioPlayerEngine {
     private var activeCandidates: [ResolvedAudioStream] = []
     private var activeCandidateIndex: Int = 0
     private var activeLoadGeneration: Int = 0
+    private var knownTrackDuration: Double?
+    private var hasTriggeredCrossfadeEnd = false
+    private var isPlaylistContext = false
 
     private var sponsorSegments: [SponsorBlockSegment] = []
     private var lastSkippedSegmentEnd: Double = -1
@@ -124,6 +174,18 @@ final class AudioPlayerEngine {
             self.playbackRate = savedRate
         }
         self.pitchShiftWithSpeed = defaults.bool(forKey: "aurora_pitch_shift")
+        self.crossfadeSeconds = max(0, min(8, defaults.double(forKey: "aurora_crossfade_sec")))
+        if let savedEQ = defaults.string(forKey: "aurora_eq_preset"),
+           let parsedEQ = AudioEQPreset(rawValue: savedEQ) {
+            self.eqPreset = parsedEQ
+        }
+        if let savedBands = defaults.array(forKey: "aurora_eq_bands") as? [Double], savedBands.count == 5 {
+            self.eqBandsDB = savedBands
+        }
+        AudioEQTapProcessor.shared.updateGains(self.eqBandsDB)
+        if defaults.object(forKey: "aurora_dynamic_island") != nil {
+            self.dynamicIslandLyricsEnabled = defaults.bool(forKey: "aurora_dynamic_island")
+        }
 
         configureAudioSession()
         configureTimeObserver()
@@ -207,6 +269,30 @@ final class AudioPlayerEngine {
         likedTrackIDs = []
     }
 
+    /// Absorbs personalized replay shelves ("Dengarkan lagi", "Listen again", "Pilihan cepat")
+    /// loaded on Beranda so Smart Shuffle always mirrors the user's real YouTube Music watch/listen tastes.
+    func absorbPersonalizedHomeShelves(_ shelves: [HomeShelf]) {
+        let replayKeywords = [
+            "dengarkan lagi", "listen again", "putar lagi", "pilihan cepat",
+            "quick picks", "dari perpustakaan", "from your library",
+            "favorit", "forgotten favorites", "sering diputar", "replay"
+        ]
+        var merged = ytMusicHistory
+        var seen = Set(merged.map(\.id))
+        var addedAny = false
+        for shelf in shelves {
+            let lower = shelf.title.lowercased()
+            guard replayKeywords.contains(where: { lower.contains($0) }) else { continue }
+            for track in shelf.tracks where seen.insert(track.id).inserted {
+                merged.append(track)
+                addedAny = true
+            }
+        }
+        if addedAny {
+            ytMusicHistory = Array(merged.prefix(80))
+        }
+    }
+
     // MARK: - Public Controls
 
     func applyMoodPreset(_ preset: PlaybackMoodPreset) {
@@ -214,15 +300,19 @@ final class AudioPlayerEngine {
         playbackRate = preset.rate
     }
 
-    func play(track: Track, inQueue newQueue: [Track]? = nil) {
+    func play(track: Track, inQueue newQueue: [Track]? = nil, fromPlaylist: Bool = false) {
         invalidatePrewarmedNext()
+        isPlaylistContext = fromPlaylist
 
         if let newQueue, !newQueue.isEmpty {
             if isShuffleEnabled {
+                let candidatePool: [Track] = fromPlaylist
+                    ? newQueue
+                    : Array((newQueue + combinedYTMusicHistory).prefix(60))
                 queue = SmartQueueCurator.smartShuffleQueue(
-                    tracks: newQueue,
+                    tracks: candidatePool,
                     currentTrack: track,
-                    ytMusicHistory: ytMusicHistory,
+                    ytMusicHistory: combinedYTMusicHistory,
                     likedTrackIDs: likedTrackIDs,
                     recentlyPlayedSessionIDs: Set(playedSessionHistory)
                 )
@@ -248,19 +338,22 @@ final class AudioPlayerEngine {
     }
 
     /// Smart YouTube Music Shuffle: prioritizes user's YT Music history & popular vibe-coherent tracks!
-    func playShuffled(tracks: [Track]) {
+    func playShuffled(tracks: [Track], fromPlaylist: Bool = true) {
         guard !tracks.isEmpty else { return }
         isShuffleEnabled = true
+        isPlaylistContext = fromPlaylist
         invalidatePrewarmedNext()
 
+        let historyPool = combinedYTMusicHistory
+        let historyIDs = Set(historyPool.map(\.id))
         let preferredSeed = tracks.first(where: { track in
-            ytMusicHistory.contains(where: { $0.id == track.id }) || likedTrackIDs.contains(track.id)
+            historyIDs.contains(track.id) || likedTrackIDs.contains(track.id)
         }) ?? tracks[0]
 
         let smartOrder = SmartQueueCurator.smartShuffleQueue(
             tracks: tracks,
             currentTrack: preferredSeed,
-            ytMusicHistory: ytMusicHistory,
+            ytMusicHistory: historyPool,
             likedTrackIDs: likedTrackIDs,
             recentlyPlayedSessionIDs: Set(playedSessionHistory)
         )
@@ -308,6 +401,7 @@ final class AudioPlayerEngine {
     func seek(to seconds: Double) {
         let clamped = max(0, min(seconds, max(duration, 1)))
         currentTime = clamped
+        hasTriggeredCrossfadeEnd = false
 
         if isUsingWebKitFallback {
             webKitFallback.seek(to: clamped)
@@ -334,7 +428,7 @@ final class AudioPlayerEngine {
                 let reshuffled = SmartQueueCurator.smartShuffleQueue(
                     tracks: queue,
                     currentTrack: seed,
-                    ytMusicHistory: ytMusicHistory,
+                    ytMusicHistory: combinedYTMusicHistory,
                     likedTrackIDs: likedTrackIDs,
                     recentlyPlayedSessionIDs: Set(playedSessionHistory)
                 )
@@ -374,21 +468,80 @@ final class AudioPlayerEngine {
 
     func toggleShuffle() {
         isShuffleEnabled.toggle()
-        guard let current = currentTrack, queue.count > 1 else { return }
+        guard let current = currentTrack else { return }
 
         if isShuffleEnabled {
-            let smartOrdered = SmartQueueCurator.smartShuffleQueue(
-                tracks: queue,
-                currentTrack: current,
-                ytMusicHistory: ytMusicHistory,
-                likedTrackIDs: likedTrackIDs,
-                recentlyPlayedSessionIDs: Set(playedSessionHistory)
-            )
-            queue = smartOrdered
-            currentIndex = 0
-            invalidatePrewarmedNext()
-            schedulePrewarmNextTracks()
+            let historyPool = combinedYTMusicHistory
+            let basePool: [Track] = isPlaylistContext
+                ? queue
+                : deduplicatedTracks(queue + historyPool)
+
+            if basePool.count > 1 {
+                let smartOrdered = SmartQueueCurator.smartShuffleQueue(
+                    tracks: basePool,
+                    currentTrack: current,
+                    ytMusicHistory: historyPool,
+                    likedTrackIDs: likedTrackIDs,
+                    recentlyPlayedSessionIDs: Set(playedSessionHistory)
+                )
+                queue = smartOrdered
+                currentIndex = 0
+                invalidatePrewarmedNext()
+                schedulePrewarmNextTracks()
+            }
+
+            // Also enrich live from signed-in YT Music RDAMVM AutoMix + History when not locked to a fixed playlist
+            if !isPlaylistContext {
+                Task { [weak self] in
+                    await self?.enrichSmartShuffleQueue(from: current)
+                }
+            }
         }
+    }
+
+    private func deduplicatedTracks(_ list: [Track]) -> [Track] {
+        var seen = Set<String>()
+        return list.filter { seen.insert($0.id).inserted }
+    }
+
+    /// Rebuilds upcoming tracks (`currentIndex + 1 ...`) by combining the user's YouTube Music watch/listen history
+    /// (Priority #1) with signed-in `RDAMVM` popular hits (Priority #2) so Shuffle always matches YT Music taste!
+    private func enrichSmartShuffleQueue(from track: Track) async {
+        let generation = activeLoadGeneration
+        if ytMusicHistory.isEmpty && authManager?.isSignedIn == true {
+            await syncYTMusicAccountData()
+        }
+        guard activeLoadGeneration == generation, currentTrack?.id == track.id, isShuffleEnabled else { return }
+
+        let nextInfo = try? await YTMusicClient.shared.fetchNextInfo(
+            videoId: track.id,
+            playlistId: nil,
+            preferPopularFamiliarMix: true,
+            session: authManager?.session
+        )
+        guard activeLoadGeneration == generation, currentTrack?.id == track.id, isShuffleEnabled else { return }
+
+        let curated = SmartQueueCurator.curateNextTracks(
+            context: SmartQueueCurator.Context(
+                seed: track,
+                radioCandidates: (nextInfo?.upNext ?? []) + queue,
+                ytMusicHistory: combinedYTMusicHistory,
+                likedTrackIDs: likedTrackIDs,
+                localRecent: recentlyPlayed,
+                recentlyPlayedSessionIDs: Set(playedSessionHistory)
+            ),
+            limit: 25
+        )
+        guard !curated.isEmpty else { return }
+
+        let prefix = Array(queue.prefix(currentIndex + 1))
+        let prefixIDs = Set(prefix.map(\.id))
+        let freshTail = curated.filter { !prefixIDs.contains($0.id) }
+        guard !freshTail.isEmpty else { return }
+
+        queue = prefix + freshTail
+        invalidatePrewarmedNext()
+        schedulePrewarmNextTracks()
     }
 
     func cycleRepeatMode() {
@@ -533,8 +686,11 @@ final class AudioPlayerEngine {
         sponsorBlockNotice = nil
         sponsorSegments = []
         lastSkippedSegmentEnd = -1
+        hasTriggeredCrossfadeEnd = false
         currentTime = 0
+        knownTrackDuration = track.durationSeconds > 5 ? track.durationSeconds : nil
         duration = max(track.durationSeconds, 0)
+        player.volume = 1.0
         currentLyrics = nil
         artworkImageCache = nil
         recordSessionPlay(track.id)
@@ -589,7 +745,8 @@ final class AudioPlayerEngine {
             isBuffering = (warmItem.status != .readyToPlay)
             activeCandidates = warmPlan.candidates
             activeCandidateIndex = 0
-            if let dur = warmPlan.durationSeconds, dur > 0, duration <= 0 {
+            if let dur = warmPlan.durationSeconds, dur > 5 {
+                knownTrackDuration = dur
                 duration = dur
             }
             applyBadge(for: primary)
@@ -626,7 +783,8 @@ final class AudioPlayerEngine {
                 )
                 guard !Task.isCancelled, self.activeLoadGeneration == generation else { return }
 
-                if let resolvedDuration = plan.durationSeconds, resolvedDuration > 0, self.duration <= 0 {
+                if let resolvedDuration = plan.durationSeconds, resolvedDuration > 5 {
+                    self.knownTrackDuration = resolvedDuration
                     self.duration = resolvedDuration
                 }
 
@@ -643,13 +801,30 @@ final class AudioPlayerEngine {
 
     private func schedulePostLoadQueueAndPrewarm(from track: Track) {
         if queue.count - currentIndex <= 2 && autoplayEnabled {
-            Task { [weak self] in
-                await self?.prefetchSmartRadioQueue(from: track)
-                self?.schedulePrewarmNextTracks()
+            if isShuffleEnabled && !isPlaylistContext {
+                Task { [weak self] in
+                    await self?.enrichSmartShuffleQueue(from: track)
+                }
+            } else {
+                Task { [weak self] in
+                    await self?.prefetchSmartRadioQueue(from: track)
+                    self?.schedulePrewarmNextTracks()
+                }
             }
         } else {
             schedulePrewarmNextTracks()
         }
+    }
+
+    /// Defense-in-depth duration guard: prevents Apple CoreMedia's YouTube fMP4 2x duration bug
+    /// from ever stretching the scrubber or playing half-track silence.
+    private func sanitizedDuration(reported: Double) -> Double {
+        if let known = knownTrackDuration, known > 10 {
+            if reported > known * 1.18 {
+                return known
+            }
+        }
+        return reported
     }
 
     /// Immediately pre-resolves the next 2 tracks AND pre-buffers an AVPlayerItem for the immediate next track
@@ -785,7 +960,27 @@ final class AudioPlayerEngine {
                         }
                     }
                     if itemDuration.isFinite && itemDuration > 0 {
-                        self.duration = itemDuration
+                        let cleanDuration = self.sanitizedDuration(reported: itemDuration)
+                        self.duration = cleanDuration
+                        // Clamp AVPlayerItem end time whenever CoreMedia doubled an fMP4 container
+                        if let known = self.knownTrackDuration, known > 10, itemDuration > known * 1.18,
+                           let currentItem = self.player.currentItem {
+                            currentItem.forwardPlaybackEndTime = CMTime(seconds: known, preferredTimescale: 600)
+                        }
+                    }
+                    // Attach genuine 5-band real-time biquad EQ tap on non-HLS assets (offline M4A & direct MP4)
+                    if let currentItem = self.player.currentItem, currentItem.audioMix == nil {
+                        let asset = currentItem.asset
+                        Task { [weak self] in
+                            guard let tracks = try? await asset.loadTracks(withMediaType: .audio),
+                                  let firstAudioTrack = tracks.first else { return }
+                            let mix = AudioEQTapProcessor.shared.makeAudioMix(for: firstAudioTrack)
+                            await MainActor.run {
+                                guard let self, self.activeLoadGeneration == generation,
+                                      let liveItem = self.player.currentItem else { return }
+                                liveItem.audioMix = mix
+                            }
+                        }
                     }
                     self.playbackError = nil
                     self.isBuffering = false
@@ -950,7 +1145,7 @@ final class AudioPlayerEngine {
                 context: SmartQueueCurator.Context(
                     seed: track,
                     radioCandidates: nextInfo.upNext,
-                    ytMusicHistory: ytMusicHistory,
+                    ytMusicHistory: combinedYTMusicHistory,
                     likedTrackIDs: likedTrackIDs,
                     localRecent: recentlyPlayed,
                     recentlyPlayedSessionIDs: Set(playedSessionHistory)
@@ -984,7 +1179,7 @@ final class AudioPlayerEngine {
                 context: SmartQueueCurator.Context(
                     seed: track,
                     radioCandidates: nextInfo.upNext,
-                    ytMusicHistory: ytMusicHistory,
+                    ytMusicHistory: combinedYTMusicHistory,
                     likedTrackIDs: likedTrackIDs,
                     localRecent: recentlyPlayed,
                     recentlyPlayedSessionIDs: Set(playedSessionHistory)
@@ -1019,18 +1214,50 @@ final class AudioPlayerEngine {
     }
 
     private func configureTimeObserver() {
-        let interval = CMTime(seconds: 0.35, preferredTimescale: 600)
+        let interval = CMTime(seconds: 0.12, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-            Task { @MainActor in
-                guard let self, !self.isUsingWebKitFallback else { return }
+            MainActor.assumeIsolated {
+                guard let self, !self.isUsingWebKitFallback, let currentItem = self.player.currentItem else { return }
                 let sec = time.seconds
                 if sec.isFinite && sec >= 0 {
                     self.currentTime = sec
                     self.checkSponsorBlockSkip(at: sec)
                 }
-                if let itemDuration = self.player.currentItem?.duration.seconds,
-                   itemDuration.isFinite && itemDuration > 0 {
-                    self.duration = itemDuration
+                let itemDuration = currentItem.duration.seconds
+                if itemDuration.isFinite && itemDuration > 0 {
+                    let cleanDuration = self.sanitizedDuration(reported: itemDuration)
+                    self.duration = cleanDuration
+                    // Belt-and-suspenders guard: if an fMP4 container reported 2x duration, end right at 1.0x!
+                    if let known = self.knownTrackDuration, known > 10, itemDuration > known * 1.18,
+                       sec >= known - 0.20, !self.hasTriggeredCrossfadeEnd {
+                        self.hasTriggeredCrossfadeEnd = true
+                        self.player.pause()
+                        self.handleTrackEnded()
+                        return
+                    }
+                }
+                // Smooth Auvalys-style Crossfade ramp near track end (pauses cleanly to avoid volume spike / double end!)
+                if self.crossfadeSeconds >= 1.0,
+                   self.duration > self.crossfadeSeconds + 8.0,
+                   self.isPlaying,
+                   self.repeatMode != .one {
+                    let remaining = self.duration - sec
+                    if remaining <= self.crossfadeSeconds && remaining > 0.25 {
+                        let fade = max(0.05, min(1.0, Float(remaining / self.crossfadeSeconds)))
+                        self.player.volume = fade
+                    } else if remaining <= 0.25 && !self.hasTriggeredCrossfadeEnd {
+                        self.hasTriggeredCrossfadeEnd = true
+                        self.player.pause()
+                        self.handleTrackEnded()
+                        return
+                    } else if sec < min(1.5, self.crossfadeSeconds * 0.4) {
+                        let fadeIn = max(0.25, min(1.0, Float(sec / max(0.4, min(1.5, self.crossfadeSeconds * 0.4)))))
+                        self.player.volume = fadeIn
+                    } else if self.player.volume < 0.99 {
+                        self.player.volume = 1.0
+                    }
+                } else if self.player.volume < 0.99 {
+                    self.player.volume = 1.0
                 }
                 let status = self.player.timeControlStatus
                 self.isBuffering = (status == .waitingToPlayAtSpecifiedRate)
@@ -1222,6 +1449,8 @@ final class AudioPlayerEngine {
 
     private func handleTrackEnded() {
         if repeatMode == .one {
+            hasTriggeredCrossfadeEnd = false
+            player.volume = 1.0
             seek(to: 0)
             if isUsingWebKitFallback {
                 webKitFallback.resume()

@@ -244,6 +244,7 @@ enum PlaybackMoodPreset: String, CaseIterable, Identifiable, Sendable {
     case slowed = "Slowed"
     case normal = "Normal"
     case spedUp = "Sped Up"
+    case nightcore = "Nightcore"
 
     var id: String { rawValue }
 
@@ -252,12 +253,56 @@ enum PlaybackMoodPreset: String, CaseIterable, Identifiable, Sendable {
         case .ultraSlowed: return 0.78
         case .slowed: return 0.87
         case .normal: return 1.00
-        case .spedUp: return 1.18
+        case .spedUp: return 1.15
+        case .nightcore: return 1.24
         }
     }
 
     var pitchShiftEnabled: Bool {
         self != .normal
+    }
+}
+
+/// Auvalys-inspired 5-Band EQ & Headphone Acoustic Profiles (`60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz`)
+enum AudioEQPreset: String, CaseIterable, Identifiable, Codable, Sendable {
+    case flat = "Flat (Original)"
+    case bassBoost = "Bass Boost"
+    case phonkClub = "Phonk / Club"
+    case vocalClarity = "Vokal Jernih"
+    case airPodsIEM = "AirPods / IEM"
+    case acoustic = "Akustik"
+    case lateNight = "Late Night"
+    case custom = "Kustom"
+
+    var id: String { rawValue }
+
+    var bandsDB: [Double] {
+        switch self {
+        case .flat: return [0, 0, 0, 0, 0]
+        case .bassBoost: return [6.5, 4.0, 0.5, 1.0, 2.0]
+        case .phonkClub: return [7.5, 5.0, -1.0, 2.5, 4.5]
+        case .vocalClarity: return [-1.5, 1.5, 4.5, 3.5, 1.0]
+        case .airPodsIEM: return [3.0, 1.5, 0.5, 2.5, 3.5]
+        case .acoustic: return [2.5, 1.0, 1.5, 3.0, 2.5]
+        case .lateNight: return [4.0, 2.0, -1.5, 1.0, -2.0]
+        case .custom: return [0, 0, 0, 0, 0]
+        }
+    }
+}
+
+enum LyricsTranslationLanguage: String, CaseIterable, Identifiable, Sendable {
+    case off = "Asli"
+    case indonesian = "Indonesia"
+    case english = "English"
+
+    var id: String { rawValue }
+
+    var targetCode: String? {
+        switch self {
+        case .off: return nil
+        case .indonesian: return "id"
+        case .english: return "en"
+        }
     }
 }
 
