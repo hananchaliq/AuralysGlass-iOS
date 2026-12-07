@@ -1,0 +1,21 @@
+# Xcode & macOS
+.DS_Store
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+build/
+DerivedData/
+*.ipa
+*.xcarchive
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# Env & local secrets
+.env
+.env.local
+*.p12
+*.mobileprovision
