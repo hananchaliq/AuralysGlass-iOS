@@ -229,7 +229,7 @@ static inline float3 shadeFrostedGlassPill(
     const float innerHalfW = 17.0; // halfW - radius
 
     float qx = max(abs(p.x) - innerHalfW, 0.0);
-    float distFromSpine = hypot(qx, p.y);
+    float distFromSpine = length(float2(qx, p.y));
     float signedDist = distFromSpine - radius; // <= 0 inside capsule
 
     float3 baseRGB = float3(src.rgb);
@@ -238,11 +238,11 @@ static inline float3 shadeFrostedGlassPill(
     if (signedDist > 0.75) {
         float2 pFar = float2(rel.x / sx, (rel.y - 12.0) / sy);
         float qFar = max(abs(pFar.x) - innerHalfW, 0.0);
-        float sdFar = hypot(qFar, pFar.y) - radius;
+        float sdFar = length(float2(qFar, pFar.y)) - radius;
 
         float2 pNear = float2(rel.x / sx, (rel.y - 2.0) / sy);
         float qNear = max(abs(pNear.x) - innerHalfW, 0.0);
-        float sdNear = hypot(qNear, pNear.y) - radius;
+        float sdNear = length(float2(qNear, pNear.y)) - radius;
 
         float sFar = exp(-max(sdFar, 0.0) / 14.0) * 0.36;
         float sNear = exp(-max(sdNear, 0.0) / 4.5) * 0.20;
