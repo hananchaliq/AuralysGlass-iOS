@@ -45,6 +45,14 @@ final class LiquidLoupePhysics {
     private(set) var hoveredIndex: Int? = nil
     private(set) var activeIndex: Int = 0
 
+    init(initialTabIndex: Int = 0) {
+        let clamped = max(0, min(Self.tabCount - 1, initialTabIndex))
+        self.activeIndex = clamped
+        let initialPos = CGFloat(clamped) * (340.0 / CGFloat(Self.tabCount))
+        self.pos = initialPos
+        self.posTarget = initialPos
+    }
+
     // Internal simulation variables
     @ObservationIgnored private var posTarget: CGFloat = 0
     @ObservationIgnored private var posVel: CGFloat = 0

@@ -65,7 +65,7 @@ jobs:
             xcrun simctl terminate "$SIM_ID" com.aurora.music || true
             sleep 1
             xcrun simctl launch "$SIM_ID" com.aurora.music "$@"
-            sleep 7
+            sleep 11
             xcrun simctl io "$SIM_ID" screenshot "previews/$filename"
           }
 

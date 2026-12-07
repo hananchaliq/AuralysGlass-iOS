@@ -5,17 +5,24 @@ struct RootTabContainerView: View {
     @Environment(YTMusicAuthManager.self) private var authManager
     @Environment(LiquidGlassConfig.self) private var glassConfig
 
-    @State private var selectedTab: AppTab = {
-        let args = ProcessInfo.processInfo.arguments
-        if let idx = args.firstIndex(of: "--preview-tab"), idx + 1 < args.count,
-           let tab = AppTab(rawValue: args[idx + 1]) {
-            return tab
-        }
-        return .beranda
-    }()
+    @State private var selectedTab: AppTab
     @State private var navigationPath = NavigationPath()
     @State private var pendingMoodQuery = ""
-    @State private var dockPhysics = LiquidLoupePhysics()
+    @State private var dockPhysics: LiquidLoupePhysics
+
+    init() {
+        let args = ProcessInfo.processInfo.arguments
+        let initialTab: AppTab
+        if let idx = args.firstIndex(of: "--preview-tab"), idx + 1 < args.count,
+           let tab = AppTab(rawValue: args[idx + 1]) {
+            initialTab = tab
+        } else {
+            initialTab = .beranda
+        }
+        let initialIdx = AppTab.allCases.firstIndex(of: initialTab) ?? 0
+        _selectedTab = State(initialValue: initialTab)
+        _dockPhysics = State(initialValue: LiquidLoupePhysics(initialTabIndex: initialIdx))
+    }
 
     var body: some View {
         @Bindable var bindablePlayer = player
