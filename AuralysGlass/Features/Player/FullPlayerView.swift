@@ -224,10 +224,20 @@ struct FullPlayerView: View {
                     .lineLimit(1)
 
                 if let error = player.playbackError {
-                    Text(error)
-                        .font(.caption)
+                    Button {
+                        Haptics.medium()
+                        player.retryCurrentTrack()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption2.weight(.bold))
+                            Text("\(error) • Ketuk untuk coba lagi")
+                                .font(.caption)
+                                .lineLimit(2)
+                        }
                         .foregroundStyle(AuralysTheme.accentRose)
-                        .lineLimit(2)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
 

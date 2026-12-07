@@ -6,6 +6,7 @@ struct ProfileHubView: View {
     let onOpenStats: () -> Void
     let onOpenAudioFX: () -> Void
     let onOpenSettings: () -> Void
+    let onOpenLiquidGlassSettings: () -> Void
 
     @Environment(AudioPlayerEngine.self) private var player
     @Environment(YTMusicAuthManager.self) private var authManager
@@ -71,6 +72,11 @@ struct ProfileHubView: View {
                         badge: player.playbackRate == 1.0 ? "Normal" : String(format: "%.2fx", player.playbackRate)
                     ) {
                         onOpenAudioFX()
+                    }
+                    Divider().overlay(AuralysTheme.hairlineBorder).padding(.leading, 52)
+
+                    hubRow(icon: "sparkles", title: "Liquid Glass Settings", badge: "iOS 26") {
+                        onOpenLiquidGlassSettings()
                     }
                     Divider().overlay(AuralysTheme.hairlineBorder).padding(.leading, 52)
 

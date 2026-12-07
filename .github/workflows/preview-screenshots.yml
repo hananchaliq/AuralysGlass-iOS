@@ -70,9 +70,9 @@ jobs:
           }
 
           capture "01_beranda.png" --preview-demo --preview-tab beranda
-          capture "02_cari.png" --preview-demo --preview-tab cari
-          capture "03_pustaka.png" --preview-demo --preview-tab pustaka
-          capture "04_kamu.png" --preview-demo --preview-tab kamu
+          capture "02_beranda_loupe.png" --preview-demo --preview-tab beranda --preview-lens
+          capture "03_kamu_loupe.png" --preview-demo --preview-tab kamu --preview-lens
+          capture "04_liquid_settings.png" --preview-demo --preview-tab kamu --preview-lens --preview-liquid-settings
           capture "05_player.png" --preview-demo --preview-player
 
           ls -lh previews/

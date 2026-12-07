@@ -20,10 +20,33 @@ enum YTMusicError: LocalizedError {
     }
 }
 
-/// Thread-safe VisitorData cache (Metrolist pattern) so InnerTube feeds & playback stay consistent.
+/// Thread-safe VisitorData cache & auto-bootstrapper (Metrolist pattern).
+/// Guarantees VISIONOS playback always has a fresh watch-config visitorData even on cold start.
 actor VisitorDataStore {
     static let shared = VisitorDataStore()
+
+    private static let valueDefaultsKey = "aurora_cached_visitor_data_v2"
+    private static let timestampDefaultsKey = "aurora_cached_visitor_data_ts_v2"
+    private static let maxAgeSeconds: TimeInterval = 6 * 3600
+
     private var value: String?
+    private var updatedAt: Date?
+    private var inFlightBootstrap: Task<String?, Never>?
+
+    private init() {
+        let defaults = UserDefaults.standard
+        if let saved = defaults.string(forKey: Self.valueDefaultsKey),
+           !saved.isEmpty {
+            let ts = defaults.double(forKey: Self.timestampDefaultsKey)
+            if ts > 0 {
+                let savedDate = Date(timeIntervalSince1970: ts)
+                if Date().timeIntervalSince(savedDate) < Self.maxAgeSeconds {
+                    self.value = saved
+                    self.updatedAt = savedDate
+                }
+            }
+        }
+    }
 
     func get() -> String? { value }
 
@@ -31,8 +54,93 @@ actor VisitorDataStore {
         if let ctx = json["responseContext"] as? [String: Any],
            let vd = ctx["visitorData"] as? String,
            !vd.isEmpty {
-            value = vd
+            store(vd)
         }
+    }
+
+    func ensureVisitorData(forceRefresh: Bool = false) async -> String? {
+        if !forceRefresh,
+           let current = value, !current.isEmpty,
+           let ts = updatedAt, Date().timeIntervalSince(ts) < Self.maxAgeSeconds {
+            return current
+        }
+
+        if let existing = inFlightBootstrap {
+            return await existing.value
+        }
+
+        let task = Task<String?, Never> {
+            let fetched = await Self.fetchFreshVisitorData()
+            return fetched
+        }
+        inFlightBootstrap = task
+        let result = await task.value
+        inFlightBootstrap = nil
+
+        if let result, !result.isEmpty {
+            store(result)
+            return result
+        }
+        return value
+    }
+
+    private func store(_ vd: String) {
+        value = vd
+        updatedAt = Date()
+        UserDefaults.standard.set(vd, forKey: Self.valueDefaultsKey)
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.timestampDefaultsKey)
+    }
+
+    private static func fetchFreshVisitorData() async -> String? {
+        let ua = InnerTubeClientProfile.visionOS01.userAgent
+
+        // 1) Fast path (~0.4s): music.youtube.com/sw.js_data
+        if let swURL = URL(string: "https://music.youtube.com/sw.js_data") {
+            var req = URLRequest(url: swURL)
+            req.timeoutInterval = 12
+            req.setValue(ua, forHTTPHeaderField: "User-Agent")
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode),
+               let body = String(data: data, encoding: .utf8),
+               let extracted = extractVisitorData(from: body) {
+                return extracted
+            }
+        }
+
+        // 2) Fallback: music.youtube.com HTML watch config
+        if let homeURL = URL(string: "https://music.youtube.com/") {
+            var req = URLRequest(url: homeURL)
+            req.timeoutInterval = 12
+            req.setValue(InnerTubeClientProfile.webRemix.userAgent, forHTTPHeaderField: "User-Agent")
+            if let (data, _) = try? await URLSession.shared.data(for: req),
+               let html = String(data: data, encoding: .utf8),
+               let extracted = extractVisitorData(from: html) {
+                return extracted
+            }
+        }
+
+        return nil
+    }
+
+    nonisolated static func extractVisitorData(from raw: String) -> String? {
+        let patterns = [
+            #""VISITOR_DATA"\s*:\s*"([^"]+)""#,
+            #""(Cg[A-Za-z0-9_%-]{20,})""#
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let range = NSRange(raw.startIndex..., in: raw)
+            if let match = regex.firstMatch(in: raw, range: range),
+               match.numberOfRanges > 1,
+               let captureRange = Range(match.range(at: 1), in: raw) {
+                let candidate = String(raw[captureRange])
+                if candidate.count >= 16 {
+                    return candidate
+                }
+            }
+        }
+        return nil
     }
 }
 
@@ -55,13 +163,20 @@ final class YTMusicClient: Sendable {
         endpoint: String,
         body: [String: Any],
         profile: InnerTubeClientProfile = .webRemix,
-        session: YTMusicSession?
+        session: YTMusicSession?,
+        forceVisitorRefresh: Bool = false
     ) async throws -> [String: Any] {
         guard let url = URL(string: "\(profile.baseURL)/\(endpoint)?prettyPrint=false") else {
             throw YTMusicError.invalidURL
         }
 
-        let visitorData = await VisitorDataStore.shared.get()
+        let visitorData: String?
+        if profile.requiresVisitorData || forceVisitorRefresh {
+            visitorData = await VisitorDataStore.shared.ensureVisitorData(forceRefresh: forceVisitorRefresh)
+        } else {
+            visitorData = await VisitorDataStore.shared.get()
+        }
+
         var payload = body
         payload["context"] = [
             "client": profile.clientContext(visitorData: visitorData)
@@ -71,7 +186,8 @@ final class YTMusicClient: Sendable {
         request.httpMethod = "POST"
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        for (key, value) in profile.defaultHeaders(session: session, visitorData: visitorData) {
+        let effectiveSession = profile.loginSupported ? session : nil
+        for (key, value) in profile.defaultHeaders(session: effectiveSession, visitorData: visitorData) {
             request.setValue(value, forHTTPHeaderField: key)
         }
 

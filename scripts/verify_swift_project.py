@@ -215,13 +215,23 @@ def main() -> int:
     for sf in swift_files:
         errors.extend(check_swift_file(sf))
 
+    # 6. Validate Metal shader files
+    metal_files = sorted(ROOT.rglob("*.metal"))
+    if not metal_files:
+        errors.append("Expected at least 1 Metal shader file (*.metal)")
+    for mf in metal_files:
+        errors.extend(check_swift_file(mf))
+        mtext = mf.read_text(encoding="utf-8")
+        if "[[ stitchable ]]" not in mtext:
+            errors.append(f"{mf.relative_to(ROOT)}: missing [[ stitchable ]] SwiftUI Metal entrypoint")
+
     if errors:
         print("VERIFICATION FAILED:")
         for err in errors:
             print(f"  - {err}")
         return 1
 
-    print(f"ALL CHECKS PASSED: {len(swift_files)} Swift files, Assets, Info.plist, AppIcon (1024x1024 RGB), and CI config verified.")
+    print(f"ALL CHECKS PASSED: {len(swift_files)} Swift files, {len(metal_files)} Metal shaders, Assets, Info.plist, AppIcon (1024x1024 RGB), and CI config verified.")
     return 0
 
 

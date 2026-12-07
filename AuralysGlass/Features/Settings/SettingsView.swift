@@ -3,10 +3,13 @@ import UIKit
 
 /// Pixel-matched "Pengaturan" screen inspired by Reference Video Frame 00:03
 struct SettingsView: View {
+    let onOpenLiquidGlassSettings: () -> Void
+
     @Environment(AudioPlayerEngine.self) private var player
     @Environment(YTMusicAuthManager.self) private var authManager
     @Environment(OfflineDownloadManager.self) private var downloadManager
     @Environment(ListeningStatsManager.self) private var statsManager
+    @Environment(LiquidGlassConfig.self) private var glassConfig
 
     @State private var filterText = ""
     @State private var showClearDownloadsConfirm = false
@@ -76,6 +79,29 @@ struct SettingsView: View {
                                 Label("Masuk dengan Google / YT Music", systemImage: "person.badge.key.fill")
                                     .foregroundStyle(AuralysTheme.accentCyan)
                                     .fontWeight(.semibold)
+                            }
+                        }
+                    }
+                    .listRowBackground(AuralysTheme.cardSurface)
+                }
+
+                // Tampilan & Optik Liquid Glass (iOS 26)
+                if matches("tampilan liquid glass refraksi chromatic blur bevel lensa optik") {
+                    Section("Tampilan & Liquid Glass") {
+                        Button {
+                            Haptics.light()
+                            onOpenLiquidGlassSettings()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Label("Liquid Glass Settings", systemImage: "sparkles")
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                Text("Refraksi \(Int(glassConfig.refraction)) • RGB \(Int(glassConfig.chromatic))")
+                                    .font(.caption)
+                                    .foregroundStyle(AuralysTheme.textSecondary)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(AuralysTheme.textTertiary)
                             }
                         }
                     }
@@ -176,13 +202,13 @@ struct SettingsView: View {
                         HStack {
                             Text("Aplikasi")
                             Spacer()
-                            Text("Aurora v2.0 (iOS Liquid Glass)")
+                            Text("Aurora v3.0 (iOS Liquid Glass)")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                         HStack {
                             Text("Core Engine")
                             Spacer()
-                            Text("Metrolist InnerTube • Ad-Free")
+                            Text("Metrolist 2026 + Metal Optics • Ad-Free")
                                 .foregroundStyle(AuralysTheme.accentMint)
                         }
                         HStack {

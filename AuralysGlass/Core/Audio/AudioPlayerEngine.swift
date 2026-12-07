@@ -62,14 +62,26 @@ final class AudioPlayerEngine {
     private(set) var sleepTimerRemainingSeconds: Int?
     private var sleepTimerTask: Task<Void, Never>?
 
-    // MARK: - Internal AVPlayer Plumbing
+    // MARK: - Internal AVPlayer + Failover Plumbing
     private let player = AVPlayer()
+    private let webKitFallback = WebKitAudioFallbackPlayer()
+    private var isUsingWebKitFallback = false
     private var timeObserver: Any?
+    private var itemStatusObservation: NSKeyValueObservation?
+    private var timeControlObservation: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
+    private var failedToEndObserver: NSObjectProtocol?
+    private var stalledObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
     private var routeChangeObserver: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
+    private var startupWatchdogTask: Task<Void, Never>?
     private var lyricsTask: Task<Void, Never>?
+
+    private var activeCandidates: [ResolvedAudioStream] = []
+    private var activeCandidateIndex: Int = 0
+    private var activeLoadGeneration: Int = 0
+
     private var sponsorSegments: [SponsorBlockSegment] = []
     private var lastSkippedSegmentEnd: Double = -1
     private var prefetchedNextTrackID: String?
@@ -101,6 +113,7 @@ final class AudioPlayerEngine {
         configureTimeObserver()
         configureRemoteCommands()
         configureNotifications()
+        configureWebKitFallbackCallbacks()
         loadRecentlyPlayed()
     }
 
@@ -132,7 +145,12 @@ final class AudioPlayerEngine {
             currentIndex = 0
         }
 
-        startLoadingTrack(track)
+        startLoadingTrack(track, forceRefresh: false)
+    }
+
+    func retryCurrentTrack() {
+        guard let track = currentTrack else { return }
+        startLoadingTrack(track, forceRefresh: true)
     }
 
     func playShuffled(tracks: [Track]) {
@@ -144,6 +162,24 @@ final class AudioPlayerEngine {
 
     func togglePlayPause() {
         guard currentTrack != nil else { return }
+        if playbackError != nil && !isPlaying {
+            retryCurrentTrack()
+            return
+        }
+
+        if isUsingWebKitFallback {
+            if isPlaying {
+                webKitFallback.pause()
+                isPlaying = false
+            } else {
+                configureAudioSession()
+                webKitFallback.resume()
+                isPlaying = true
+            }
+            updateNowPlayingPlaybackInfo()
+            return
+        }
+
         if isPlaying {
             player.pause()
             isPlaying = false
@@ -158,8 +194,15 @@ final class AudioPlayerEngine {
 
     func seek(to seconds: Double) {
         let clamped = max(0, min(seconds, max(duration, 1)))
-        let cmTime = CMTime(seconds: clamped, preferredTimescale: 600)
         currentTime = clamped
+
+        if isUsingWebKitFallback {
+            webKitFallback.seek(to: clamped)
+            updateNowPlayingPlaybackInfo()
+            return
+        }
+
+        let cmTime = CMTime(seconds: clamped, preferredTimescale: 600)
         player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
                 self?.updateNowPlayingPlaybackInfo()
@@ -176,22 +219,22 @@ final class AudioPlayerEngine {
                 nextIdx = (currentIndex + 1) % queue.count
             }
             currentIndex = nextIdx
-            startLoadingTrack(queue[currentIndex])
+            startLoadingTrack(queue[currentIndex], forceRefresh: false)
             return
         }
 
         if currentIndex + 1 < queue.count {
             currentIndex += 1
-            startLoadingTrack(queue[currentIndex])
+            startLoadingTrack(queue[currentIndex], forceRefresh: false)
         } else if repeatMode == .all {
             currentIndex = 0
-            startLoadingTrack(queue[0])
+            startLoadingTrack(queue[0], forceRefresh: false)
         } else if autoplayEnabled, let lastTrack = currentTrack {
             Task {
                 await loadAutoplayRadio(from: lastTrack)
             }
         } else {
-            player.pause()
+            pauseActiveBackend()
             isPlaying = false
             updateNowPlayingPlaybackInfo()
         }
@@ -205,10 +248,10 @@ final class AudioPlayerEngine {
         guard !queue.isEmpty else { return }
         if currentIndex > 0 {
             currentIndex -= 1
-            startLoadingTrack(queue[currentIndex])
+            startLoadingTrack(queue[currentIndex], forceRefresh: false)
         } else if repeatMode == .all {
             currentIndex = queue.count - 1
-            startLoadingTrack(queue[currentIndex])
+            startLoadingTrack(queue[currentIndex], forceRefresh: false)
         } else {
             seek(to: 0)
         }
@@ -253,7 +296,7 @@ final class AudioPlayerEngine {
         let currentID = currentTrack?.id
         queue.remove(atOffsets: offsets)
         if queue.isEmpty {
-            player.pause()
+            pauseActiveBackend()
             isPlaying = false
             currentTrack = nil
             currentIndex = 0
@@ -318,7 +361,7 @@ final class AudioPlayerEngine {
                 self.sleepTimerRemainingSeconds = remaining - 1
             }
             if !Task.isCancelled {
-                self?.player.pause()
+                self?.pauseActiveBackend()
                 self?.isPlaying = false
                 self?.sleepTimerRemainingSeconds = nil
                 self?.updateNowPlayingPlaybackInfo()
@@ -326,11 +369,24 @@ final class AudioPlayerEngine {
         }
     }
 
-    // MARK: - Internal Track Loader
+    // MARK: - Internal Track Loader & Bulletproof Multi-Tier Failover
 
-    private func startLoadingTrack(_ track: Track) {
+    private func startLoadingTrack(_ track: Track, forceRefresh: Bool) {
+        activeLoadGeneration += 1
+        let generation = activeLoadGeneration
+
         loadTask?.cancel()
+        startupWatchdogTask?.cancel()
         lyricsTask?.cancel()
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = nil
+
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        webKitFallback.stop()
+        isUsingWebKitFallback = false
+        activeCandidates = []
+        activeCandidateIndex = 0
 
         currentTrack = track
         playbackError = nil
@@ -339,6 +395,7 @@ final class AudioPlayerEngine {
         lastSkippedSegmentEnd = -1
         prefetchedNextTrackID = nil
         isBuffering = true
+        isPlaying = false
         currentTime = 0
         duration = max(track.durationSeconds, 0)
         currentLyrics = nil
@@ -359,11 +416,11 @@ final class AudioPlayerEngine {
             }
         }
 
-        // Fetch SponsorBlock non-music segments concurrently (Metrolist feature)
+        // Fetch SponsorBlock non-music segments concurrently
         if sponsorBlockEnabled {
             Task { [weak self] in
                 let segs = await SponsorBlockService.shared.segments(for: track.id)
-                guard let self, self.currentTrack?.id == track.id else { return }
+                guard let self, self.activeLoadGeneration == generation else { return }
                 self.sponsorSegments = segs
             }
         }
@@ -372,51 +429,41 @@ final class AudioPlayerEngine {
         Task { [weak self] in
             guard let self, let artURL = track.highResArtworkURL else { return }
             if let img = await ImageCacheStore.shared.image(for: artURL, maxPixelSize: 600),
-               self.currentTrack?.id == track.id {
+               self.activeLoadGeneration == generation {
                 self.artworkImageCache = img
                 self.updateNowPlayingMetadata(track: track, artworkImage: img)
             }
         }
 
-        // Resolve local offline file or live ad-free YouTube audio stream
+        // Resolve local offline file OR Metrolist 2026 verified multi-tier stream plan
         loadTask = Task { [weak self] in
             guard let self else { return }
+            if let localURL = await self.downloadManager?.localURL(for: track.id) {
+                guard !Task.isCancelled, self.activeLoadGeneration == generation else { return }
+                self.isPlayingOffline = true
+                self.activeStreamBadge = "OFFLINE M4A"
+                let item = AVPlayerItem(url: localURL)
+                self.mountNativePlayerItem(item, isProgressive: false, track: track, generation: generation)
+                return
+            }
+
+            self.isPlayingOffline = false
             do {
-                let playerItem: AVPlayerItem
-                if let localURL = await self.downloadManager?.localURL(for: track.id) {
-                    self.isPlayingOffline = true
-                    self.activeStreamBadge = "OFFLINE M4A"
-                    playerItem = AVPlayerItem(url: localURL)
-                } else {
-                    self.isPlayingOffline = false
-                    let resolved = try await StreamExtractor.shared.resolveStream(
-                        videoId: track.id,
-                        quality: self.preferredQuality,
-                        session: self.authManager?.session
-                    )
-                    if Task.isCancelled { return }
+                let plan = try await StreamExtractor.shared.resolvePlaybackPlan(
+                    videoId: track.id,
+                    quality: self.preferredQuality,
+                    session: self.authManager?.session,
+                    forceRefresh: forceRefresh
+                )
+                guard !Task.isCancelled, self.activeLoadGeneration == generation else { return }
 
-                    let kbps = max(48, resolved.bitrate / 1000)
-                    self.activeStreamBadge = resolved.isHLS ? "HLS AUDIO" : "AAC \(kbps)K"
-
-                    let headers = ["User-Agent": resolved.userAgent]
-                    let asset = AVURLAsset(
-                        url: resolved.url,
-                        options: ["AVURLAssetHTTPHeaderFieldsKey": headers]
-                    )
-                    playerItem = AVPlayerItem(asset: asset)
+                if let resolvedDuration = plan.durationSeconds, resolvedDuration > 0, self.duration <= 0 {
+                    self.duration = resolvedDuration
                 }
 
-                if Task.isCancelled { return }
-
-                playerItem.audioTimePitchAlgorithm = self.pitchShiftWithSpeed ? .varispeed : .spectral
-                self.configureAudioSession()
-                self.player.automaticallyWaitsToMinimizeStalling = true
-                self.player.replaceCurrentItem(with: playerItem)
-                self.player.playImmediately(atRate: self.playbackRate)
-                self.isPlaying = true
-                self.isBuffering = false
-                self.updateNowPlayingPlaybackInfo()
+                self.activeCandidates = plan.candidates
+                self.activeCandidateIndex = 0
+                self.playCandidate(at: 0, track: track, generation: generation)
 
                 if self.queue.count <= 1 && self.autoplayEnabled {
                     Task {
@@ -424,16 +471,213 @@ final class AudioPlayerEngine {
                     }
                 }
             } catch {
-                if !Task.isCancelled {
+                guard !Task.isCancelled, self.activeLoadGeneration == generation else { return }
+                // Even if every anonymous InnerTube client rejects a strictly age-gated/private song,
+                // seamlessly fall back to the authenticated hidden WKWebView audio player!
+                self.activateWebKitFallback(track: track, generation: generation)
+            }
+        }
+    }
+
+    private func playCandidate(at index: Int, track: Track, generation: Int) {
+        guard activeLoadGeneration == generation else { return }
+        guard index < activeCandidates.count else {
+            activateWebKitFallback(track: track, generation: generation)
+            return
+        }
+
+        activeCandidateIndex = index
+        let stream = activeCandidates[index]
+        let kbps = max(48, stream.bitrate / 1000)
+        if stream.isHLS {
+            activeStreamBadge = "HLS AAC"
+        } else if stream.isProgressiveFallback {
+            activeStreamBadge = "MP4 AUDIO"
+        } else {
+            activeStreamBadge = "AAC \(kbps)K"
+        }
+
+        let asset = AVURLAsset(
+            url: stream.url,
+            options: [
+                AVURLAssetHTTPUserAgentKey: stream.userAgent,
+                AVURLAssetPreferPreciseDurationAndTimingKey: true
+            ]
+        )
+        let item = AVPlayerItem(asset: asset)
+        mountNativePlayerItem(item, isProgressive: stream.isProgressiveFallback, track: track, generation: generation)
+    }
+
+    private func mountNativePlayerItem(
+        _ item: AVPlayerItem,
+        isProgressive: Bool,
+        track: Track,
+        generation: Int
+    ) {
+        guard activeLoadGeneration == generation else { return }
+
+        itemStatusObservation?.invalidate()
+        startupWatchdogTask?.cancel()
+
+        item.audioTimePitchAlgorithm = pitchShiftWithSpeed ? .varispeed : .spectral
+        item.preferredForwardBufferDuration = 12
+
+        itemStatusObservation = item.observe(\.status, options: [.new, .initial]) { [weak self] observedItem, _ in
+            let status = observedItem.status
+            let itemDuration = observedItem.duration.seconds
+            Task { @MainActor [weak self] in
+                guard let self, self.activeLoadGeneration == generation else { return }
+                switch status {
+                case .readyToPlay:
+                    self.startupWatchdogTask?.cancel()
+                    if isProgressive {
+                        for itemTrack in observedItem.tracks where itemTrack.assetTrack?.mediaType == .video {
+                            itemTrack.isEnabled = false
+                        }
+                    }
+                    if itemDuration.isFinite && itemDuration > 0 {
+                        self.duration = itemDuration
+                    }
+                    self.playbackError = nil
                     self.isBuffering = false
-                    self.isPlaying = false
-                    self.playbackError = error.localizedDescription
+                    self.player.playImmediately(atRate: self.playbackRate)
+                    self.isPlaying = true
+                    self.updateNowPlayingPlaybackInfo()
+
+                case .failed:
+                    self.startupWatchdogTask?.cancel()
+                    self.advanceToNextFallbackCandidate(track: track, generation: generation)
+
+                case .unknown:
+                    break
+
+                @unknown default:
+                    break
+                }
+            }
+        }
+
+        configureAudioSession()
+        player.automaticallyWaitsToMinimizeStalling = true
+        player.replaceCurrentItem(with: item)
+        player.playImmediately(atRate: playbackRate)
+
+        // Startup stall watchdog: never allow an infinite spinner if CoreMedia hangs > 7s
+        if !isPlayingOffline {
+            startupWatchdogTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 7_000_000_000)
+                guard !Task.isCancelled else { return }
+                guard let self, self.activeLoadGeneration == generation else { return }
+                let ready = self.player.currentItem?.status == .readyToPlay
+                let flowing = self.player.timeControlStatus == .playing || self.currentTime > 0.2
+                if !ready || !flowing {
+                    self.advanceToNextFallbackCandidate(track: track, generation: generation)
                 }
             }
         }
     }
 
+    private func advanceToNextFallbackCandidate(track: Track, generation: Int) {
+        guard activeLoadGeneration == generation else { return }
+        if isPlayingOffline {
+            isBuffering = false
+            isPlaying = false
+            playbackError = "File offline rusak. Hapus lalu unduh ulang lagu ini."
+            return
+        }
+        let nextIndex = activeCandidateIndex + 1
+        if nextIndex < activeCandidates.count {
+            playCandidate(at: nextIndex, track: track, generation: generation)
+        } else {
+            activateWebKitFallback(track: track, generation: generation)
+        }
+    }
+
+    private func activateWebKitFallback(track: Track, generation: Int) {
+        guard activeLoadGeneration == generation else { return }
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = nil
+        startupWatchdogTask?.cancel()
+
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+
+        isUsingWebKitFallback = true
+        activeStreamBadge = "YT WEB AUDIO"
+        isBuffering = true
+        configureAudioSession()
+        webKitFallback.play(videoId: track.id, playbackRate: playbackRate)
+
+        // Final 14s timeout so user always gets actionable feedback if offline
+        startupWatchdogTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 14_000_000_000)
+            guard !Task.isCancelled else { return }
+            guard let self, self.activeLoadGeneration == generation, self.isUsingWebKitFallback else { return }
+            if self.isBuffering && self.currentTime < 0.2 {
+                self.isBuffering = false
+                self.isPlaying = false
+                self.playbackError = "Gagal memutar lagu. Cek koneksi internet lalu ketuk Putar untuk coba lagi."
+            }
+        }
+    }
+
+    private func configureWebKitFallbackCallbacks() {
+        webKitFallback.onReady = { [weak self] in
+            guard let self, self.isUsingWebKitFallback else { return }
+            self.startupWatchdogTask?.cancel()
+            self.isBuffering = false
+            self.isPlaying = true
+            self.playbackError = nil
+            self.updateNowPlayingPlaybackInfo()
+        }
+
+        webKitFallback.onTimeUpdate = { [weak self] cur, dur, playing in
+            guard let self, self.isUsingWebKitFallback else { return }
+            if cur.isFinite && cur >= 0 {
+                self.currentTime = cur
+                self.checkSponsorBlockSkip(at: cur)
+                self.prefetchNextTrackStreamIfNeeded(at: cur)
+            }
+            if dur.isFinite && dur > 0 {
+                self.duration = dur
+            }
+            let playingChanged = self.isPlaying != playing
+            self.isPlaying = playing
+            if playing {
+                self.isBuffering = false
+            }
+            if playingChanged {
+                self.updateNowPlayingPlaybackInfo()
+            }
+        }
+
+        webKitFallback.onEnded = { [weak self] in
+            guard let self, self.isUsingWebKitFallback else { return }
+            self.handleTrackEnded()
+        }
+
+        webKitFallback.onFailure = { [weak self] message in
+            guard let self, self.isUsingWebKitFallback else { return }
+            self.isBuffering = false
+            self.isPlaying = false
+            self.playbackError = "Gagal memuat audio: \(message)"
+        }
+    }
+
+    private func pauseActiveBackend() {
+        if isUsingWebKitFallback {
+            webKitFallback.pause()
+        } else {
+            player.pause()
+        }
+    }
+
     private func applyRateAndPitch() {
+        if isUsingWebKitFallback {
+            webKitFallback.setRate(playbackRate)
+            updateNowPlayingPlaybackInfo()
+            return
+        }
         player.currentItem?.audioTimePitchAlgorithm = pitchShiftWithSpeed ? .varispeed : .spectral
         if isPlaying {
             player.rate = playbackRate
@@ -442,16 +686,18 @@ final class AudioPlayerEngine {
     }
 
     private func prefetchAutoplayIfSingle(from track: Track) async {
+        let generation = activeLoadGeneration
         do {
             let nextInfo = try await YTMusicClient.shared.fetchNextInfo(
                 videoId: track.id,
                 playlistId: track.playlistId,
                 session: authManager?.session
             )
+            guard activeLoadGeneration == generation, currentTrack?.id == track.id else { return }
             let additions = nextInfo.upNext.filter { candidate in
                 !queue.contains(where: { $0.id == candidate.id })
             }
-            if !additions.isEmpty && currentTrack?.id == track.id {
+            if !additions.isEmpty {
                 queue.append(contentsOf: additions.prefix(20))
             }
         } catch {
@@ -460,12 +706,14 @@ final class AudioPlayerEngine {
     }
 
     private func loadAutoplayRadio(from track: Track) async {
+        let generation = activeLoadGeneration
         do {
             let nextInfo = try await YTMusicClient.shared.fetchNextInfo(
                 videoId: track.id,
                 playlistId: track.playlistId,
                 session: authManager?.session
             )
+            guard activeLoadGeneration == generation, currentTrack?.id == track.id else { return }
             let additions = nextInfo.upNext.filter { candidate in
                 !queue.contains(where: { $0.id == candidate.id })
             }
@@ -473,9 +721,11 @@ final class AudioPlayerEngine {
             let startIdx = queue.count
             queue.append(contentsOf: additions.prefix(20))
             currentIndex = startIdx
-            startLoadingTrack(firstNew)
+            startLoadingTrack(firstNew, forceRefresh: false)
         } catch {
-            isPlaying = false
+            if activeLoadGeneration == generation {
+                isPlaying = false
+            }
         }
     }
 
@@ -491,7 +741,7 @@ final class AudioPlayerEngine {
         let interval = CMTime(seconds: 0.35, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, !self.isUsingWebKitFallback else { return }
                 let sec = time.seconds
                 if sec.isFinite && sec >= 0 {
                     self.currentTime = sec
@@ -506,6 +756,27 @@ final class AudioPlayerEngine {
                 self.isBuffering = (status == .waitingToPlayAtSpecifiedRate)
                 if status == .playing {
                     self.isPlaying = true
+                    self.isBuffering = false
+                }
+            }
+        }
+
+        timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] avPlayer, _ in
+            let status = avPlayer.timeControlStatus
+            Task { @MainActor [weak self] in
+                guard let self, !self.isUsingWebKitFallback else { return }
+                switch status {
+                case .playing:
+                    self.isBuffering = false
+                    self.isPlaying = true
+                case .waitingToPlayAtSpecifiedRate:
+                    self.isBuffering = true
+                case .paused:
+                    if self.player.currentItem?.status == .readyToPlay {
+                        self.isBuffering = false
+                    }
+                @unknown default:
+                    break
                 }
             }
         }
@@ -527,7 +798,6 @@ final class AudioPlayerEngine {
         }
     }
 
-    /// Pre-resolves the next queued song's stream URL 20 seconds before track end for zero-lag transition!
     private func prefetchNextTrackStreamIfNeeded(at seconds: Double) {
         guard duration > 30, duration - seconds <= 20 else { return }
         let nextIdx = currentIndex + 1
@@ -597,9 +867,36 @@ final class AudioPlayerEngine {
             forName: .AVPlayerItemDidPlayToEndTime,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] notification in
+            let item = notification.object as? AVPlayerItem
             Task { @MainActor in
-                self?.handleTrackEnded()
+                guard let self, !self.isUsingWebKitFallback, item === self.player.currentItem else { return }
+                self.handleTrackEnded()
+            }
+        }
+
+        failedToEndObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let item = notification.object as? AVPlayerItem
+            Task { @MainActor in
+                guard let self, !self.isUsingWebKitFallback, item === self.player.currentItem, let track = self.currentTrack else { return }
+                let gen = self.activeLoadGeneration
+                self.advanceToNextFallbackCandidate(track: track, generation: gen)
+            }
+        }
+
+        stalledObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemPlaybackStalled,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let item = notification.object as? AVPlayerItem
+            Task { @MainActor in
+                guard let self, !self.isUsingWebKitFallback, item === self.player.currentItem, self.isPlaying else { return }
+                self.player.playImmediately(atRate: self.playbackRate)
             }
         }
 
@@ -621,12 +918,16 @@ final class AudioPlayerEngine {
                 guard let self else { return }
                 switch type {
                 case .began:
-                    self.player.pause()
+                    self.pauseActiveBackend()
                     self.isPlaying = false
                     self.updateNowPlayingPlaybackInfo()
                 case .ended:
                     if shouldResume {
-                        self.player.playImmediately(atRate: self.playbackRate)
+                        if self.isUsingWebKitFallback {
+                            self.webKitFallback.resume()
+                        } else {
+                            self.player.playImmediately(atRate: self.playbackRate)
+                        }
                         self.isPlaying = true
                         self.updateNowPlayingPlaybackInfo()
                     }
@@ -646,7 +947,7 @@ final class AudioPlayerEngine {
                   let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw),
                   reason == .oldDeviceUnavailable else { return }
             Task { @MainActor in
-                self?.player.pause()
+                self?.pauseActiveBackend()
                 self?.isPlaying = false
                 self?.updateNowPlayingPlaybackInfo()
             }
@@ -656,7 +957,11 @@ final class AudioPlayerEngine {
     private func handleTrackEnded() {
         if repeatMode == .one {
             seek(to: 0)
-            player.playImmediately(atRate: playbackRate)
+            if isUsingWebKitFallback {
+                webKitFallback.resume()
+            } else {
+                player.playImmediately(atRate: playbackRate)
+            }
             isPlaying = true
             updateNowPlayingPlaybackInfo()
         } else {
@@ -695,31 +1000,30 @@ final class AudioPlayerEngine {
         guard args.contains("--preview-demo") else { return }
 
         let demoTracks: [Track] = [
+            Track(id: "5F28ye50-Kc", title: "Teh Hijau", artist: "Tulus", album: "Monokrom", durationSeconds: 213, thumbnailURL: URL(string: "https://i.ytimg.com/vi/5F28ye50-Kc/hqdefault.jpg")),
             Track(id: "khnokW3Mw24", title: "Instant Crush (feat. Julian Casablancas)", artist: "Daft Punk", album: "Random Access Memories", durationSeconds: 337, thumbnailURL: URL(string: "https://i.ytimg.com/vi/khnokW3Mw24/hqdefault.jpg")),
             Track(id: "4NRXx6U8ABQ", title: "Blinding Lights (Slowed)", artist: "The Weeknd", durationSeconds: 200, thumbnailURL: URL(string: "https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg")),
             Track(id: "DyDfgMOUjCI", title: "bad guy (Sped Up)", artist: "Billie Eilish", durationSeconds: 194, thumbnailURL: URL(string: "https://i.ytimg.com/vi/DyDfgMOUjCI/hqdefault.jpg")),
             Track(id: "kJQP7kiw5Fk", title: "Despacito", artist: "Luis Fonsi", durationSeconds: 282, thumbnailURL: URL(string: "https://i.ytimg.com/vi/kJQP7kiw5Fk/hqdefault.jpg")),
-            Track(id: "JGwWNGJdvx8", title: "Shape of You (Slowed)", artist: "Ed Sheeran", durationSeconds: 233, thumbnailURL: URL(string: "https://i.ytimg.com/vi/JGwWNGJdvx8/hqdefault.jpg")),
-            Track(id: "2Vv-BfVoq4g", title: "Perfect (Slowed + Reverb)", artist: "Ed Sheeran", durationSeconds: 263, thumbnailURL: URL(string: "https://i.ytimg.com/vi/2Vv-BfVoq4g/hqdefault.jpg"))
+            Track(id: "eVTXPUF4Oz4", title: "In The End", artist: "Linkin Park", durationSeconds: 216, thumbnailURL: URL(string: "https://i.ytimg.com/vi/eVTXPUF4Oz4/hqdefault.jpg"))
         ]
         recentlyPlayed = demoTracks
         currentTrack = demoTracks[0]
         queue = demoTracks
         currentIndex = 0
-        duration = 337
-        currentTime = 94
+        duration = 213
+        currentTime = 72
         isPlaying = true
         isBuffering = false
-        activeStreamBadge = "AAC 128K"
+        activeStreamBadge = "AAC 131K"
         likedTrackIDs.insert(demoTracks[0].id)
         currentLyrics = TrackLyrics(
             lines: [
-                LyricLine(id: 0, timeSeconds: 78, text: "I didn't want to be the one to forget"),
-                LyricLine(id: 1, timeSeconds: 84, text: "I thought of everything I'd never regret"),
-                LyricLine(id: 2, timeSeconds: 90, text: "A little time with you is all that I get"),
-                LyricLine(id: 3, timeSeconds: 96, text: "That's all we need because it's all we can take"),
-                LyricLine(id: 4, timeSeconds: 103, text: "One thing I never see the same when you're 'round"),
-                LyricLine(id: 5, timeSeconds: 110, text: "I don't believe in him, his lips on the ground")
+                LyricLine(id: 0, timeSeconds: 58, text: "Seperti teh hijau di pagi hari"),
+                LyricLine(id: 1, timeSeconds: 65, text: "Hangatnya menenangkan seluruh hati"),
+                LyricLine(id: 2, timeSeconds: 72, text: "Langkah tenang di bawah cahaya fajar"),
+                LyricLine(id: 3, timeSeconds: 79, text: "Semua nada mengalir tanpa jeda"),
+                LyricLine(id: 4, timeSeconds: 86, text: "Aurora memutar musik bebas iklan")
             ],
             isSynced: true,
             source: "LRCLIB Synced"

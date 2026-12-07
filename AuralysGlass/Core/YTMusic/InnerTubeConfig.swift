@@ -2,25 +2,60 @@ import Foundation
 
 enum InnerTubeClientProfile: Sendable {
     case webRemix
+    case visionOS01
+    case visionOS102
+    case iosProducer
     case ios
-    case iosMusic
-    case androidVR
-    case tvEmbedded
+
+    var clientId: String {
+        switch self {
+        case .webRemix: return "67"
+        case .visionOS01, .visionOS102: return "101"
+        case .iosProducer: return "92"
+        case .ios: return "5"
+        }
+    }
+
+    var clientVersion: String {
+        switch self {
+        case .webRemix: return "1.20260707.12.00"
+        case .visionOS01: return "0.1"
+        case .visionOS102: return "1.02"
+        case .iosProducer: return "0.10"
+        case .ios: return "21.26.4"
+        }
+    }
+
+    /// Metrolist 2026 playback rule: VISIONOS & IOS_PRODUCER must be unauthenticated (no Cookie/SAPISID)
+    /// so YouTube serves full-speed, tokenless, non-throttled audio streams.
+    var loginSupported: Bool {
+        switch self {
+        case .webRemix: return true
+        case .visionOS01, .visionOS102, .iosProducer, .ios: return false
+        }
+    }
+
+    var requiresVisitorData: Bool {
+        switch self {
+        case .visionOS01, .visionOS102: return true
+        case .webRemix, .iosProducer, .ios: return false
+        }
+    }
 
     var baseURL: String {
         switch self {
-        case .webRemix:
+        case .webRemix, .visionOS01, .visionOS102:
             return "https://music.youtube.com/youtubei/v1"
-        case .ios, .iosMusic, .androidVR, .tvEmbedded:
+        case .iosProducer, .ios:
             return "https://www.youtube.com/youtubei/v1"
         }
     }
 
     var origin: String {
         switch self {
-        case .webRemix:
+        case .webRemix, .visionOS01, .visionOS102:
             return "https://music.youtube.com"
-        case .ios, .iosMusic, .androidVR, .tvEmbedded:
+        case .iosProducer, .ios:
             return "https://www.youtube.com"
         }
     }
@@ -28,15 +63,15 @@ enum InnerTubeClientProfile: Sendable {
     var userAgent: String {
         switch self {
         case .webRemix:
-            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+            return "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+        case .visionOS01:
+            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
+        case .visionOS102:
+            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+        case .iosProducer:
+            return "com.google.ios.youtubeproducer/0.10 (iPhone16,2; U; CPU iOS 18_6_2 like Mac OS X;)"
         case .ios:
-            return "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_1 like Mac OS X)"
-        case .iosMusic:
-            return "com.google.ios.youtubemusic/8.05.2 (iPhone16,2; U; CPU iOS 18_3_1 like Mac OS X)"
-        case .androidVR:
-            return "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-        case .tvEmbedded:
-            return "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15"
+            return "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
         }
     }
 
@@ -50,48 +85,52 @@ enum InnerTubeClientProfile: Sendable {
         case .webRemix:
             dict = [
                 "clientName": "WEB_REMIX",
-                "clientVersion": "1.20260401.01.00",
+                "clientVersion": clientVersion,
+                "hl": hl,
+                "gl": gl
+            ]
+        case .visionOS01:
+            dict = [
+                "clientName": "VISIONOS",
+                "clientVersion": clientVersion,
+                "osName": "VISION_OS",
+                "osVersion": "1.3",
+                "deviceMake": "Apple",
+                "deviceModel": "RealityDevice14,1",
+                "platform": "MOBILE",
+                "hl": hl,
+                "gl": gl
+            ]
+        case .visionOS102:
+            dict = [
+                "clientName": "VISIONOS",
+                "clientVersion": clientVersion,
+                "osName": "visionOS",
+                "osVersion": "26.5.23O471",
+                "deviceMake": "Apple",
+                "deviceModel": "RealityDevice17,1",
+                "hl": hl,
+                "gl": gl
+            ]
+        case .iosProducer:
+            dict = [
+                "clientName": "IOS_PRODUCER",
+                "clientVersion": clientVersion,
+                "osName": "iPhone",
+                "osVersion": "18.6.2.22G100",
+                "deviceMake": "Apple",
+                "deviceModel": "iPhone16,2",
                 "hl": hl,
                 "gl": gl
             ]
         case .ios:
             dict = [
                 "clientName": "IOS",
-                "clientVersion": "20.10.4",
+                "clientVersion": clientVersion,
                 "deviceMake": "Apple",
                 "deviceModel": "iPhone16,2",
-                "osName": "iOS",
-                "osVersion": "18.3.1.22D72",
-                "hl": hl,
-                "gl": gl
-            ]
-        case .iosMusic:
-            dict = [
-                "clientName": "IOS_MUSIC",
-                "clientVersion": "8.05.2",
-                "deviceMake": "Apple",
-                "deviceModel": "iPhone16,2",
-                "osName": "iOS",
-                "osVersion": "18.3.1.22D72",
-                "hl": hl,
-                "gl": gl
-            ]
-        case .androidVR:
-            dict = [
-                "clientName": "ANDROID_VR",
-                "clientVersion": "1.61.48",
-                "deviceMake": "Oculus",
-                "deviceModel": "Quest 3",
-                "osName": "Android",
-                "osVersion": "12L",
-                "androidSdkVersion": 32,
-                "hl": hl,
-                "gl": gl
-            ]
-        case .tvEmbedded:
-            dict = [
-                "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                "clientVersion": "2.0",
+                "osName": "iPhone",
+                "osVersion": "18.3.2.22D82",
                 "hl": hl,
                 "gl": gl
             ]
@@ -106,16 +145,21 @@ enum InnerTubeClientProfile: Sendable {
         var headers: [String: String] = [
             "Content-Type": "application/json",
             "User-Agent": userAgent,
-            "Origin": origin,
-            "Referer": "\(origin)/",
+            "X-YouTube-Client-Name": clientId,
+            "X-YouTube-Client-Version": clientVersion,
             "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7"
         ]
+
+        if self == .webRemix {
+            headers["Origin"] = origin
+            headers["Referer"] = "\(origin)/"
+        }
 
         if let visitorData, !visitorData.isEmpty {
             headers["X-Goog-Visitor-Id"] = visitorData
         }
 
-        if let session, let sapisid = session.sapisid {
+        if loginSupported, let session, let sapisid = session.sapisid {
             headers["Authorization"] = SAPISIDHasher.authorizationHeader(
                 sapisid: sapisid,
                 origin: origin

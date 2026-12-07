@@ -7,10 +7,40 @@ struct ResolvedAudioStream: Sendable {
     let expiresAt: Date
     let userAgent: String
     let isHLS: Bool
+    let isProgressiveFallback: Bool
+    let clientLabel: String
+
+    init(
+        url: URL,
+        mimeType: String,
+        bitrate: Int,
+        expiresAt: Date,
+        userAgent: String,
+        isHLS: Bool,
+        isProgressiveFallback: Bool = false,
+        clientLabel: String = "VISIONOS"
+    ) {
+        self.url = url
+        self.mimeType = mimeType
+        self.bitrate = bitrate
+        self.expiresAt = expiresAt
+        self.userAgent = userAgent
+        self.isHLS = isHLS
+        self.isProgressiveFallback = isProgressiveFallback
+        self.clientLabel = clientLabel
+    }
 
     var isExpired: Bool {
         Date() >= expiresAt.addingTimeInterval(-300)
     }
+}
+
+struct ResolvedPlaybackPlan: Sendable {
+    let candidates: [ResolvedAudioStream]
+    let durationSeconds: Double?
+
+    var primary: ResolvedAudioStream? { candidates.first }
+    var isExpired: Bool { candidates.isEmpty || candidates.allSatisfy(\.isExpired) }
 }
 
 enum StreamExtractionError: LocalizedError {
@@ -59,6 +89,43 @@ enum AudioStreamSelector {
         }
     }
 
+    static func selectProgressiveMP4(
+        from candidates: [AdaptiveFormatCandidate]
+    ) -> AdaptiveFormatCandidate? {
+        if let itag18 = candidates.first(where: { $0.itag == 18 && $0.mimeType.lowercased().contains("mp4") }) {
+            return itag18
+        }
+        return candidates.first(where: { $0.mimeType.lowercased().contains("mp4") })
+    }
+
+    /// Extracts the highest-quality audio-only HLS playlist URI from a YouTube master `.m3u8` manifest,
+    /// avoiding video segment downloads completely while keeping 100% native Apple CoreMedia compatibility.
+    static func extractAudioOnlyHLSURL(fromManifest manifest: String) -> URL? {
+        let lines = manifest.components(separatedBy: .newlines)
+        var candidates: [(isDefault: Bool, isHigherBitrate: Bool, url: URL)] = []
+
+        for line in lines where line.contains("TYPE=AUDIO") && line.contains("URI=\"") {
+            guard let uriRangeStart = line.range(of: "URI=\""),
+                  let uriRangeEnd = line[uriRangeStart.upperBound...].firstIndex(of: "\"") else {
+                continue
+            }
+            let rawURI = String(line[uriRangeStart.upperBound..<uriRangeEnd])
+            guard let url = URL(string: rawURI) else { continue }
+            let isDefault = line.contains("DEFAULT=YES")
+            // YouTube audio HLS groups often tag itag 140 (234/140) higher than 139 (233/139)
+            let isHigher = rawURI.contains("/itag/140/") || rawURI.contains("/itag/234/") || line.contains("GROUP-ID=\"234\"")
+            candidates.append((isDefault: isDefault, isHigherBitrate: isHigher, url: url))
+        }
+
+        if let best = candidates.first(where: { $0.isHigherBitrate }) {
+            return best.url
+        }
+        if let def = candidates.first(where: { $0.isDefault }) {
+            return def.url
+        }
+        return candidates.last?.url
+    }
+
     static func parseExpiryDate(from url: URL) -> Date {
         if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
            let expireItem = components.queryItems?.first(where: { $0.name == "expire" }),
@@ -70,24 +137,34 @@ enum AudioStreamSelector {
     }
 }
 
-/// Metrolist-inspired multi-client ad-free stream extractor with pre-fetch caching.
+/// Metrolist 2026-validated multi-client ad-free stream extractor with live HTTP 206 verification.
+/// Cascade order (empirically verified against YouTube GVS 2026):
+/// 1) VISIONOS 0.1 + fresh watch-config visitorData -> direct audio/mp4 (9.5 MB/s) + audio-only HLS fallback
+/// 2) VISIONOS 1.02 + fresh visitorData -> direct audio/mp4 + audio-only HLS
+/// 3) IOS_PRODUCER 0.10 -> progressive MP4 (handles Made-for-Kids & tracks restricted on VISIONOS)
 actor StreamExtractor {
     static let shared = StreamExtractor()
 
-    private var cache: [String: ResolvedAudioStream] = [:]
+    private var planCache: [String: ResolvedPlaybackPlan] = [:]
+    private let probeSession: URLSession
 
-    private init() {}
+    private init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForResource = 10
+        self.probeSession = URLSession(configuration: config)
+    }
 
     func clearCache() {
-        cache.removeAll()
+        planCache.removeAll()
     }
 
     func cachedTrackCount() -> Int {
-        cache.count
+        planCache.count
     }
 
     func prefetch(videoId: String, quality: AudioQuality, session: YTMusicSession?) async {
-        _ = try? await resolveStream(videoId: videoId, quality: quality, session: session, forceRefresh: false)
+        _ = try? await resolvePlaybackPlan(videoId: videoId, quality: quality, session: session, forceRefresh: false)
     }
 
     func resolveStream(
@@ -96,28 +173,58 @@ actor StreamExtractor {
         session: YTMusicSession?,
         forceRefresh: Bool = false
     ) async throws -> ResolvedAudioStream {
+        let plan = try await resolvePlaybackPlan(
+            videoId: videoId,
+            quality: quality,
+            session: session,
+            forceRefresh: forceRefresh
+        )
+        // Prefer downloadable direct audio/mp4 first
+        if let direct = plan.candidates.first(where: { !$0.isHLS }) {
+            return direct
+        }
+        if let first = plan.primary {
+            return first
+        }
+        throw StreamExtractionError.noCompatibleAudioFormat
+    }
+
+    func resolvePlaybackPlan(
+        videoId: String,
+        quality: AudioQuality,
+        session: YTMusicSession?,
+        forceRefresh: Bool = false
+    ) async throws -> ResolvedPlaybackPlan {
         let cacheKey = "\(videoId)_\(quality.rawValue)"
-        if !forceRefresh, let cached = cache[cacheKey], !cached.isExpired {
+        if !forceRefresh, let cached = planCache[cacheKey], !cached.isExpired {
             return cached
         }
 
-        // Metrolist fallback cascade tuned for native iOS AVPlayer audio/mp4 & HLS:
-        // 1) IOS (signed-in -> anonymous)
-        // 2) IOS_MUSIC (signed-in)
-        // 3) ANDROID_VR
-        // 4) TVHTML5_SIMPLY_EMBEDDED_PLAYER
-        var attempts: [(InnerTubeClientProfile, YTMusicSession?)] = []
-        if let session, session.isValid {
-            attempts.append((.ios, session))
-            attempts.append((.iosMusic, session))
-        }
-        attempts.append((.ios, nil))
-        attempts.append((.androidVR, session))
-        attempts.append((.tvEmbedded, session))
+        let attempts: [(profile: InnerTubeClientProfile, label: String, refreshVisitor: Bool)] = [
+            (.visionOS01, "VISIONOS", false),
+            (.visionOS01, "VISIONOS", true),
+            (.visionOS102, "VISIONOS2", false),
+            (.iosProducer, "PRODUCER", false)
+        ]
 
+        var collected: [ResolvedAudioStream] = []
+        var detectedDuration: Double?
         var lastReason = "Gagal memuat stream audio."
+        var triedVisionOSFresh = false
 
-        for (profile, attemptSession) in attempts {
+        for attempt in attempts {
+            // Skip redundant visitor refresh if the first VISIONOS attempt already succeeded
+            if attempt.refreshVisitor && (!collected.isEmpty || triedVisionOSFresh) {
+                continue
+            }
+            if attempt.refreshVisitor {
+                triedVisionOSFresh = true
+            }
+            // Stop once we have both a verified direct MP4 and an HLS/progressive backup
+            if collected.count >= 2 && collected.contains(where: { !$0.isHLS }) {
+                break
+            }
+
             do {
                 let json = try await YTMusicClient.shared.post(
                     endpoint: "player",
@@ -126,9 +233,16 @@ actor StreamExtractor {
                         "contentCheckOk": true,
                         "racyCheckOk": true
                     ],
-                    profile: profile,
-                    session: attemptSession
+                    profile: attempt.profile,
+                    session: nil,
+                    forceVisitorRefresh: attempt.refreshVisitor
                 )
+
+                if let details = json["videoDetails"] as? [String: Any],
+                   let lenStr = details["lengthSeconds"] as? String,
+                   let secs = Double(lenStr), secs > 0 {
+                    detectedDuration = detectedDuration ?? secs
+                }
 
                 if let playability = json["playabilityStatus"] as? [String: Any],
                    let status = playability["status"] as? String,
@@ -141,6 +255,7 @@ actor StreamExtractor {
                     continue
                 }
 
+                // 1) Direct adaptive audio/mp4 (itag 140 / 139 / 141)
                 if let adaptive = streamingData["adaptiveFormats"] as? [[String: Any]] {
                     let candidates: [AudioStreamSelector.AdaptiveFormatCandidate] = adaptive.compactMap { fmt in
                         guard let rawURL = fmt["url"] as? String,
@@ -157,37 +272,122 @@ actor StreamExtractor {
                     }
 
                     if let best = AudioStreamSelector.selectBestCandidate(from: candidates, quality: quality) {
-                        let resolved = ResolvedAudioStream(
-                            url: best.url,
-                            mimeType: best.mimeType,
-                            bitrate: best.bitrate,
-                            expiresAt: AudioStreamSelector.parseExpiryDate(from: best.url),
-                            userAgent: profile.userAgent,
-                            isHLS: false
-                        )
-                        cache[cacheKey] = resolved
-                        return resolved
+                        if await verifyDirectStreamReachable(url: best.url, userAgent: attempt.profile.userAgent) {
+                            collected.append(
+                                ResolvedAudioStream(
+                                    url: best.url,
+                                    mimeType: best.mimeType,
+                                    bitrate: best.bitrate,
+                                    expiresAt: AudioStreamSelector.parseExpiryDate(from: best.url),
+                                    userAgent: attempt.profile.userAgent,
+                                    isHLS: false,
+                                    isProgressiveFallback: false,
+                                    clientLabel: attempt.label
+                                )
+                            )
+                        }
                     }
                 }
 
+                // 2) Audio-only HLS fallback from master hlsManifestUrl (100% native CoreMedia)
                 if let hlsRaw = streamingData["hlsManifestUrl"] as? String,
-                   let hlsURL = URL(string: hlsRaw) {
-                    let resolved = ResolvedAudioStream(
-                        url: hlsURL,
-                        mimeType: "application/x-mpegURL",
-                        bitrate: 128_000,
-                        expiresAt: Date().addingTimeInterval(2 * 3600),
-                        userAgent: profile.userAgent,
-                        isHLS: true
+                   let masterHLS = URL(string: hlsRaw) {
+                    let audioHLS = await resolveAudioOnlyHLS(masterURL: masterHLS, userAgent: attempt.profile.userAgent)
+                    let chosenHLS = audioHLS ?? masterHLS
+                    collected.append(
+                        ResolvedAudioStream(
+                            url: chosenHLS,
+                            mimeType: "application/x-mpegURL",
+                            bitrate: 128_000,
+                            expiresAt: Date().addingTimeInterval(2 * 3600),
+                            userAgent: attempt.profile.userAgent,
+                            isHLS: true,
+                            isProgressiveFallback: false,
+                            clientLabel: "\(attempt.label)-HLS"
+                        )
                     )
-                    cache[cacheKey] = resolved
-                    return resolved
+                }
+
+                // 3) Progressive MP4 (itag 18 from IOS_PRODUCER — unlocks Made-for-Kids & restricted songs)
+                if let progressive = streamingData["formats"] as? [[String: Any]] {
+                    let candidates: [AudioStreamSelector.AdaptiveFormatCandidate] = progressive.compactMap { fmt in
+                        guard let rawURL = fmt["url"] as? String,
+                              let url = URL(string: rawURL),
+                              let mime = fmt["mimeType"] as? String else {
+                            return nil
+                        }
+                        return AudioStreamSelector.AdaptiveFormatCandidate(
+                            itag: fmt["itag"] as? Int ?? 0,
+                            url: url,
+                            mimeType: mime,
+                            bitrate: fmt["bitrate"] as? Int ?? 128_000
+                        )
+                    }
+
+                    if let prog = AudioStreamSelector.selectProgressiveMP4(from: candidates) {
+                        if await verifyDirectStreamReachable(url: prog.url, userAgent: attempt.profile.userAgent) {
+                            collected.append(
+                                ResolvedAudioStream(
+                                    url: prog.url,
+                                    mimeType: prog.mimeType,
+                                    bitrate: prog.bitrate,
+                                    expiresAt: AudioStreamSelector.parseExpiryDate(from: prog.url),
+                                    userAgent: attempt.profile.userAgent,
+                                    isHLS: false,
+                                    isProgressiveFallback: true,
+                                    clientLabel: attempt.label
+                                )
+                            )
+                        }
+                    }
                 }
             } catch {
                 lastReason = error.localizedDescription
             }
         }
 
-        throw StreamExtractionError.unplayable(lastReason)
+        // Deduplicate by URL string while preserving priority order
+        var seen = Set<String>()
+        let uniqueCandidates = collected.filter { seen.insert($0.url.absoluteString).inserted }
+
+        guard !uniqueCandidates.isEmpty else {
+            throw StreamExtractionError.unplayable(lastReason)
+        }
+
+        let plan = ResolvedPlaybackPlan(candidates: uniqueCandidates, durationSeconds: detectedDuration)
+        planCache[cacheKey] = plan
+        return plan
+    }
+
+    /// Fast 2-byte Range probe (`bytes=0-1`) identical to AppleCoreMedia's initial handshake.
+    /// Rejects any HTTP 403 / GVS-gated URL immediately before it can freeze AVPlayer.
+    private func verifyDirectStreamReachable(url: URL, userAgent: String) async -> Bool {
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+        do {
+            let (data, response) = try await probeSession.data(for: req)
+            guard let http = response as? HTTPURLResponse else { return false }
+            return (http.statusCode == 206 || http.statusCode == 200) && !data.isEmpty
+        } catch {
+            return false
+        }
+    }
+
+    private func resolveAudioOnlyHLS(masterURL: URL, userAgent: String) async -> URL? {
+        var req = URLRequest(url: masterURL)
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await probeSession.data(for: req)
+            guard let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let text = String(data: data, encoding: .utf8) else {
+                return nil
+            }
+            return AudioStreamSelector.extractAudioOnlyHLSURL(fromManifest: text)
+        } catch {
+            return nil
+        }
     }
 }

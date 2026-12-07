@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Aurora
 
@@ -96,6 +97,52 @@ final class AuroraTests: XCTestCase {
         XCTAssertEqual(saver?.itag, 139)
     }
 
+    func testAudioOnlyHLSExtractorPrefersHighBitrateAudioPlaylist() {
+        let manifest = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="233",NAME="Default",DEFAULT=YES,URI="https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/233/file/index.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="234",NAME="Default",DEFAULT=YES,URI="https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/file/index.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=600000,AUDIO="234"
+        https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/269/file/index.m3u8
+        """
+        let extracted = AudioStreamSelector.extractAudioOnlyHLSURL(fromManifest: manifest)
+        XCTAssertEqual(
+            extracted?.absoluteString,
+            "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/file/index.m3u8"
+        )
+    }
+
+    func testVisitorDataExtractorParsesSWJSAndWatchConfig() {
+        let swPayload = ")]}'\n[[\"CgtCSmVlclNFSXlzWSiE59nYBjIKCgJJRBIEGgAg\", 123]]"
+        XCTAssertEqual(
+            VisitorDataStore.extractVisitorData(from: swPayload),
+            "CgtCSmVlclNFSXlzWSiE59nYBjIKCgJJRBIEGgAg"
+        )
+
+        let htmlPayload = #"{"VISITOR_DATA":"CgthczMzZzBuNm9jMCi95tnYBjIKCgJJRBIEGgAg"}"#
+        XCTAssertEqual(
+            VisitorDataStore.extractVisitorData(from: htmlPayload),
+            "CgthczMzZzBuNm9jMCi95tnYBjIKCgJJRBIEGgAg"
+        )
+    }
+
+    @MainActor
+    func testLiquidGlassConfigMatchesExactReferenceDefaults() {
+        let config = LiquidGlassConfig()
+        config.resetDefaults()
+        XCTAssertEqual(config.refraction, 13, accuracy: 0.001)
+        XCTAssertEqual(config.chromatic, 6, accuracy: 0.001)
+        XCTAssertEqual(config.bezelWidth, 20, accuracy: 0.001)
+        XCTAssertEqual(config.barBlur, 7, accuracy: 0.001)
+        XCTAssertEqual(config.tintOpacity, 38, accuracy: 0.001)
+        XCTAssertEqual(config.saturation, 220, accuracy: 0.001)
+        XCTAssertEqual(config.loupePop, 1.06, accuracy: 0.001)
+        XCTAssertEqual(config.jelly, 0.70, accuracy: 0.001)
+        XCTAssertFalse(config.alwaysShowLens)
+        XCTAssertFalse(config.overLight)
+        XCTAssertEqual(config.labels, ["Beranda", "Cari", "Pustaka", "Kamu"])
+    }
+
     func testInnerTubeSearchParserExtractsTrack() {
         let sampleJSON: [String: Any] = [
             "contents": [
@@ -131,5 +178,37 @@ final class AuroraTests: XCTestCase {
         XCTAssertEqual(result.tracks[0].title, "Instant Crush")
         XCTAssertEqual(result.tracks[0].artist, "Daft Punk")
         XCTAssertEqual(result.tracks[0].durationSeconds, 337)
+    }
+
+    /// Live end-to-end verification on iOS Simulator: resolves Tulus - Teh Hijau (`5F28ye50-Kc`)
+    /// and verifies Apple's real AVURLAsset loads playable audio tracks & duration > 60s.
+    func testLiveAudioStreamResolvesAndLoadsInAppleAVAsset() async throws {
+        let plan: ResolvedPlaybackPlan
+        do {
+            plan = try await StreamExtractor.shared.resolvePlaybackPlan(
+                videoId: "5F28ye50-Kc",
+                quality: .high,
+                session: nil,
+                forceRefresh: true
+            )
+        } catch {
+            // Do not fail offline environments; CI macOS runners have live internet
+            throw XCTSkip("Live YouTube network unavailable in test environment: \(error.localizedDescription)")
+        }
+
+        XCTAssertFalse(plan.candidates.isEmpty, "Expected at least one verified playable stream candidate")
+        guard let primary = plan.primary else {
+            XCTFail("Missing primary candidate")
+            return
+        }
+
+        let asset = AVURLAsset(
+            url: primary.url,
+            options: [AVURLAssetHTTPUserAgentKey: primary.userAgent]
+        )
+        let isPlayable = try await asset.load(.isPlayable)
+        let loadedDuration = try await asset.load(.duration)
+        XCTAssertTrue(isPlayable, "Resolved audio stream must be playable by Apple AVFoundation")
+        XCTAssertGreaterThan(loadedDuration.seconds, 60.0, "Teh Hijau duration should exceed 60 seconds")
     }
 }

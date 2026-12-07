@@ -1,160 +1,190 @@
 import SwiftUI
 
-/// Pixel-matched Interactive Liquid Glass Bottom Dock:
-/// - Floating Glass Mini-Player with Marquee Title, Synced Heart, Luminous White Circular Play/Pause, & Next
-/// - Unified 4-Tab Floating Liquid Glass Pill (`Beranda`, `Cari`, `Pustaka`, `Kamu`)
-/// - Real-time Finger-Drag Scrubbing Glass Lens: press & slide smoothly across tabs with velocity stretch,
-///   optical glow, and crisp haptic ticks on every tab crossing (120fps ProMotion).
+private struct NavBarFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
+private struct NavTrackFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
+private struct MiniPlayerFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
+/// Layer 2 Foreground of the 3-Layer iOS 26/27 Optical Liquid Glass Dock:
+/// - Layer 1 (Metal `auroraGlassDockBackdrop`): Real GPU `blur(7px) saturate(220%)` + `38%` dark tint + `152deg` 1px rim
+/// - Layer 2 (This View): Borderless resting pill + 4 exact vector tabs (`Beranda`, `Cari`, `Pustaka`, `Kamu`) + Mini-Player controls
+/// - Layer 3 (Metal `auroraLiquidLoupe` on RootTabContainerView): 114x80 overflowing Snell's Law + RGB Chromatic Aberration Loupe ON TOP!
 struct FloatingLiquidGlassBottomDock: View {
     @Binding var selectedTab: AppTab
+    let physics: LiquidLoupePhysics
     let onExpandPlayer: () -> Void
 
     @Environment(AudioPlayerEngine.self) private var player
-
-    @State private var isPressingDock = false
-    @State private var dragLensIndex: CGFloat? = nil
-    @State private var lastHoveredTab: AppTab? = nil
+    @Environment(LiquidGlassConfig.self) private var glassConfig
 
     private let tabs = AppTab.allCases
 
-    private var activeIndex: CGFloat {
-        if let dragLensIndex {
-            return dragLensIndex
-        }
-        return CGFloat(tabs.firstIndex(of: selectedTab) ?? 0)
-    }
-
     var body: some View {
-        AdaptiveGlassContainer(spacing: 10) {
-            VStack(spacing: 10) {
-                if let track = player.currentTrack {
-                    GlassMiniPlayerBar(track: track, onTapExpand: onExpandPlayer)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-
-                interactiveFourTabGlassPill
+        VStack(spacing: 10) {
+            if let track = player.currentTrack {
+                GlassMiniPlayerBar(track: track, onTapExpand: onExpandPlayer)
+                    .frame(maxWidth: 368)
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(
+                                key: MiniPlayerFrameKey.self,
+                                value: geo.frame(in: .named("AuroraRootSpace"))
+                            )
+                        }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 6)
+
+            interactiveFourTabBar
+                .frame(maxWidth: 368)
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 6)
+        .onChange(of: player.currentTrack?.id) { _, newID in
+            if newID == nil {
+                physics.updateMiniPlayerGeometry(.zero)
+            }
+        }
+        .onPreferenceChange(NavBarFrameKey.self) { barRect in
+            let trackRect = physics.trackFrame == .zero ? barRect.insetBy(dx: 4, dy: 3) : physics.trackFrame
+            physics.updateTrackGeometry(track: trackRect, navBar: barRect)
+        }
+        .onPreferenceChange(NavTrackFrameKey.self) { trackRect in
+            let barRect = physics.navBarFrame == .zero ? trackRect.insetBy(dx: -4, dy: -3) : physics.navBarFrame
+            physics.updateTrackGeometry(track: trackRect, navBar: barRect)
+        }
+        .onPreferenceChange(MiniPlayerFrameKey.self) { miniRect in
+            physics.updateMiniPlayerGeometry(miniRect)
         }
         .animation(AuralysTheme.glassSpring, value: player.currentTrack?.id)
     }
 
-    private var interactiveFourTabGlassPill: some View {
-        GeometryReader { geo in
-            let horizontalPadding: CGFloat = 6
-            let usableWidth = max(1, geo.size.width - horizontalPadding * 2)
-            let slotWidth = usableWidth / CGFloat(tabs.count)
-            let lensWidth = slotWidth + (isPressingDock ? 8 : 0)
-            let lensCenterX = horizontalPadding + slotWidth * (activeIndex + 0.5)
+    // MARK: - 62pt Floating Capsule Bar + 56pt Interactive Track (1:1 from liquid-nav)
 
-            ZStack(alignment: .leading) {
-                // Sliding Luminous Optical Liquid Glass Lens
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(isPressingDock ? 0.30 : 0.22),
-                                Color.white.opacity(isPressingDock ? 0.14 : 0.09)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
+    private var interactiveFourTabBar: some View {
+        let inactiveColor = glassConfig.overLight
+            ? Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.56)
+            : Color.white.opacity(0.64)
+        let activeColor = glassConfig.overLight
+            ? Color(red: 11.0 / 255.0, green: 13.0 / 255.0, blue: 20.0 / 255.0)
+            : Color.white
+        let restPillColor = glassConfig.overLight
+            ? Color.white.opacity(0.56)
+            : Color.white.opacity(0.16)
+
+        return ZStack {
+            // Exact 56pt Track (`width: min(360, 100vw - 36)`, `height: 56`)
+            GeometryReader { trackGeo in
+                let tabW = max(1, trackGeo.size.width / CGFloat(tabs.count))
+
+                ZStack(alignment: .leading) {
+                    // Soft, clean, borderless resting active pill (melts seamlessly into the Liquid Loupe!)
+                    Capsule()
+                        .fill(restPillColor)
+                        .frame(width: tabW, height: trackGeo.size.height)
+                        .scaleEffect(
+                            x: physics.restPillScale.width,
+                            y: physics.restPillScale.height,
+                            anchor: .center
                         )
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(isPressingDock ? 0.65 : 0.36),
-                                        AuralysTheme.accentCyan.opacity(isPressingDock ? 0.35 : 0.14),
-                                        Color.white.opacity(0.08)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: isPressingDock ? 1.2 : 0.8
-                            )
-                    )
-                    .shadow(
-                        color: AuralysTheme.accentCyan.opacity(isPressingDock ? 0.28 : 0.08),
-                        radius: isPressingDock ? 14 : 6,
-                        y: 2
-                    )
-                    .frame(width: lensWidth, height: isPressingDock ? 56 : 52)
-                    .position(x: lensCenterX, y: geo.size.height / 2)
-                    .animation(
-                        isPressingDock
-                            ? .interactiveSpring(response: 0.16, dampingFraction: 0.84)
-                            : AuralysTheme.navLensSpring,
-                        value: activeIndex
-                    )
-                    .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isPressingDock)
+                        .offset(x: physics.pos)
+                        .opacity(physics.restPillOpacity)
+                        .allowsHitTesting(false)
 
-                // 4 Crisp Tab Labels & Icons
-                HStack(spacing: 0) {
-                    ForEach(Array(tabs.enumerated()), id: \.element.id) { idx, tab in
-                        let distance = abs(activeIndex - CGFloat(idx))
-                        let highlightAmount = max(0, 1.0 - distance)
-                        let isSelected = (lastHoveredTab ?? selectedTab) == tab
+                    // 4 Crisp Navigation Items (Custom vector icons matching liquid-nav & video 1:1)
+                    HStack(spacing: 0) {
+                        ForEach(Array(tabs.enumerated()), id: \.element.id) { idx, tab in
+                            let isHighlighted = (physics.hoveredIndex ?? physics.activeIndex) == idx
+                            let isLensHover = physics.hoveredIndex == idx
+                            let fgColor = isHighlighted ? activeColor : inactiveColor
 
-                        VStack(spacing: 3) {
-                            Image(systemName: isSelected ? tab.iconName : tab.unselectedIconName)
-                                .font(.system(size: 19, weight: isSelected ? .semibold : .regular))
-                                .scaleEffect(1.0 + highlightAmount * (isPressingDock ? 0.14 : 0.04))
+                            VStack(spacing: 2.5) {
+                                AuroraTabIcon(
+                                    tab: tab,
+                                    isActive: isHighlighted,
+                                    tint: fgColor
+                                )
 
-                            Text(tab.title)
-                                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-                                .lineLimit(1)
+                                Text(glassConfig.label(for: idx))
+                                    .font(.system(size: 10.75, weight: isHighlighted ? .semibold : .medium))
+                                    .tracking(-0.1)
+                                    .foregroundStyle(fgColor)
+                                    .lineLimit(1)
+                            }
+                            .scaleEffect(isLensHover ? 1.06 : 1.0)
+                            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isLensHover)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel(glassConfig.label(for: idx))
+                            .accessibilityAddTraits(isHighlighted ? [.isButton, .isSelected] : [.isButton])
                         }
-                        .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.64))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel(tab.title)
-                        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
                     }
                 }
-                .padding(.horizontal, horizontalPadding)
+                .contentShape(Capsule())
+                .gesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                        .onChanged { value in
+                            physics.handleDragChanged(localX: value.location.x) { hoveredIdx in
+                                Haptics.selection()
+                                if tabs.indices.contains(hoveredIdx) && selectedTab != tabs[hoveredIdx] {
+                                    selectedTab = tabs[hoveredIdx]
+                                }
+                            }
+                        }
+                        .onEnded { value in
+                            physics.handleDragEnded(localX: value.location.x) { targetIdx in
+                                if tabs.indices.contains(targetIdx) {
+                                    if selectedTab != tabs[targetIdx] {
+                                        Haptics.selection()
+                                        selectedTab = tabs[targetIdx]
+                                    } else {
+                                        Haptics.light()
+                                    }
+                                }
+                            }
+                        }
+                )
+                .background(
+                    GeometryReader { innerGeo in
+                        Color.clear.preference(
+                            key: NavTrackFrameKey.self,
+                            value: innerGeo.frame(in: .named("AuroraRootSpace"))
+                        )
+                    }
+                )
             }
-            .contentShape(Capsule())
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                    .onChanged { value in
-                        if !isPressingDock {
-                            isPressingDock = true
-                            lastHoveredTab = selectedTab
-                        }
-                        let rawSlot = ((value.location.x - horizontalPadding) / slotWidth) - 0.5
-                        let clampedContinuous = min(max(rawSlot, 0), CGFloat(tabs.count - 1))
-                        dragLensIndex = clampedContinuous
-
-                        let nearestIdx = Int(clampedContinuous.rounded())
-                        let safeIdx = min(max(nearestIdx, 0), tabs.count - 1)
-                        let hoveredTab = tabs[safeIdx]
-                        if hoveredTab != lastHoveredTab {
-                            lastHoveredTab = hoveredTab
-                            Haptics.selection()
-                            selectedTab = hoveredTab
-                        }
-                    }
-                    .onEnded { value in
-                        let rawSlot = ((value.location.x - horizontalPadding) / slotWidth) - 0.5
-                        let nearestIdx = Int(min(max(rawSlot, 0), CGFloat(tabs.count - 1)).rounded())
-                        let targetTab = tabs[min(max(nearestIdx, 0), tabs.count - 1)]
-                        if targetTab != selectedTab {
-                            Haptics.selection()
-                            selectedTab = targetTab
-                        }
-                        withAnimation(AuralysTheme.navLensSpring) {
-                            dragLensIndex = nil
-                            isPressingDock = false
-                            lastHoveredTab = nil
-                        }
-                    }
-            )
+            .frame(height: 56)
+            .padding(.horizontal, 4)
         }
-        .frame(height: 64)
-        .liquidGlass(.capsule, interactive: true)
+        .frame(height: 62)
+        .background(
+            GeometryReader { barGeo in
+                Color.clear.preference(
+                    key: NavBarFrameKey.self,
+                    value: barGeo.frame(in: .named("AuroraRootSpace"))
+                )
+            }
+        )
     }
 }
 
@@ -163,6 +193,7 @@ struct GlassMiniPlayerBar: View {
     let onTapExpand: () -> Void
 
     @Environment(AudioPlayerEngine.self) private var player
+    @Environment(LiquidGlassConfig.self) private var glassConfig
     @State private var swipeOffsetX: CGFloat = 0
 
     private var progress: Double {
@@ -171,6 +202,13 @@ struct GlassMiniPlayerBar: View {
     }
 
     var body: some View {
+        let primaryFG: Color = glassConfig.overLight
+            ? Color(red: 11.0 / 255.0, green: 13.0 / 255.0, blue: 20.0 / 255.0)
+            : .white
+        let secondaryFG: Color = glassConfig.overLight
+            ? Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.65)
+            : AuralysTheme.textSecondary
+
         VStack(spacing: 0) {
             HStack(spacing: 11) {
                 CachedArtworkView(url: track.thumbnailURL, cornerRadius: 10, maxPixelSize: 160)
@@ -180,17 +218,17 @@ struct GlassMiniPlayerBar: View {
                     MarqueeText(
                         text: track.title,
                         font: .subheadline.weight(.semibold),
-                        color: .white
+                        color: primaryFG
                     )
 
                     Text(track.artist)
                         .font(.caption)
-                        .foregroundStyle(AuralysTheme.textSecondary)
+                        .foregroundStyle(secondaryFG)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                // Heart (Like Synced) + Solid White Play Circle + Next (Matches Screenshot 1:1)
+                // Heart (Like Synced) + Solid White Play Circle + Next (Exact Match to Reference SS #1)
                 HStack(spacing: 6) {
                     Button {
                         Haptics.light()
@@ -198,7 +236,7 @@ struct GlassMiniPlayerBar: View {
                     } label: {
                         Image(systemName: player.isLiked(track.id) ? "heart.fill" : "heart")
                             .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(player.isLiked(track.id) ? AuralysTheme.accentRose : .white.opacity(0.92))
+                            .foregroundStyle(player.isLiked(track.id) ? AuralysTheme.accentRose : primaryFG.opacity(0.92))
                             .frame(width: 36, height: 40)
                     }
                     .buttonStyle(.plain)
@@ -210,17 +248,17 @@ struct GlassMiniPlayerBar: View {
                     } label: {
                         ZStack {
                             Circle()
-                                .fill(Color.white)
+                                .fill(glassConfig.overLight ? Color.black : Color.white)
                                 .frame(width: 38, height: 38)
 
                             if player.isBuffering {
                                 ProgressView()
-                                    .tint(.black)
+                                    .tint(glassConfig.overLight ? .white : .black)
                                     .scaleEffect(0.75)
                             } else {
                                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                                     .font(.system(size: 16, weight: .bold))
-                                    .foregroundStyle(.black)
+                                    .foregroundStyle(glassConfig.overLight ? .white : .black)
                                     .offset(x: player.isPlaying ? 0 : 1)
                             }
                         }
@@ -235,7 +273,7 @@ struct GlassMiniPlayerBar: View {
                     } label: {
                         Image(systemName: "forward.fill")
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(primaryFG)
                             .frame(width: 34, height: 40)
                     }
                     .buttonStyle(.plain)
@@ -249,11 +287,11 @@ struct GlassMiniPlayerBar: View {
             // Ultra-thin luminous progress line
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule().fill(primaryFG.opacity(0.14))
                     Capsule()
                         .fill(
                             LinearGradient(
-                                colors: [Color.white, AuralysTheme.accentCyan],
+                                colors: [primaryFG, AuralysTheme.accentCyan],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
@@ -265,6 +303,7 @@ struct GlassMiniPlayerBar: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 4)
         }
+        .frame(height: 62)
         .offset(x: swipeOffsetX * 0.3)
         .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .onTapGesture {
@@ -294,6 +333,5 @@ struct GlassMiniPlayerBar: View {
                     }
                 }
         )
-        .liquidGlass(.rounded(28), interactive: true)
     }
 }

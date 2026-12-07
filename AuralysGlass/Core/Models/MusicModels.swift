@@ -45,6 +45,7 @@ enum AppRoute: Hashable {
     case stats
     case audioFX
     case settings
+    case liquidGlassSettings
 }
 
 // MARK: - Core Music Entities

@@ -6,6 +6,7 @@ struct AuroraApp: App {
     @State private var downloadManager = OfflineDownloadManager()
     @State private var statsManager = ListeningStatsManager()
     @State private var playerEngine = AudioPlayerEngine()
+    @State private var glassConfig = LiquidGlassConfig()
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +15,7 @@ struct AuroraApp: App {
                 .environment(downloadManager)
                 .environment(statsManager)
                 .environment(playerEngine)
+                .environment(glassConfig)
                 .onAppear {
                     playerEngine.attach(
                         authManager: authManager,
@@ -22,6 +24,11 @@ struct AuroraApp: App {
                     )
                     statsManager.loadDemoPreviewStatsIfRequested()
                     playerEngine.loadDemoPreviewStateIfRequested()
+
+                    // Pre-warm watch-config visitorData so first song tap plays instantly
+                    Task {
+                        _ = await VisitorDataStore.shared.ensureVisitorData()
+                    }
                     if authManager.isSignedIn {
                         Task {
                             await authManager.refreshProfile()
