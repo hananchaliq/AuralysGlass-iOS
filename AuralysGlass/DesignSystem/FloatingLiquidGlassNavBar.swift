@@ -1,33 +1,18 @@
 import SwiftUI
 
-private struct NavBarFrameKey: PreferenceKey {
-    static let defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+private struct NavTrackWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         let next = nextValue()
-        if next != .zero { value = next }
+        if next > 10 { value = next }
     }
 }
 
-private struct NavTrackFrameKey: PreferenceKey {
-    static let defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let next = nextValue()
-        if next != .zero { value = next }
-    }
-}
-
-private struct MiniPlayerFrameKey: PreferenceKey {
-    static let defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let next = nextValue()
-        if next != .zero { value = next }
-    }
-}
-
-/// Layer 2 Foreground of the 3-Layer iOS 26/27 Optical Liquid Glass Dock:
-/// - Layer 1 (Metal `auroraGlassDockBackdrop`): Real GPU `blur(7px) saturate(220%)` + `38%` dark tint + `152deg` 1px rim
-/// - Layer 2 (This View): Borderless resting pill + 4 exact vector tabs (`Beranda`, `Cari`, `Pustaka`, `Kamu`) + Mini-Player controls
-/// - Layer 3 (Metal `auroraLiquidLoupe` on RootTabContainerView): 114x80 overflowing Snell's Law + RGB Chromatic Aberration Loupe ON TOP!
+/// 3-Layer iOS 26/27 Optical Liquid Glass Bottom Dock (1:1 port of `liquid-nav` + Reference Video):
+/// - Layer 1a (Sibling behind): Live hardware CoreAnimation `HardwareGlassBackdrop` (`blur: 7px`, live feed visible!)
+/// - Layer 1b + Layer 2 (Pure SwiftUI): `rgba(22,22,28,38%)` tint + depth + `152deg` 1px Apple rim + resting pill + 4 vector tabs
+/// - Layer 3 (Metal `.layerEffect(auroraLiquidLoupe)` on the pure-SwiftUI navbar container):
+///   114x80 overflowing Snell's Law + RGB Chromatic Aberration loupe ON TOP of the rim, icons & labels — zero UIKit conflict!
 struct FloatingLiquidGlassBottomDock: View {
     @Binding var selectedTab: AppTab
     let physics: LiquidLoupePhysics
@@ -43,44 +28,77 @@ struct FloatingLiquidGlassBottomDock: View {
             if let track = player.currentTrack {
                 GlassMiniPlayerBar(track: track, onTapExpand: onExpandPlayer)
                     .frame(maxWidth: 368)
-                    .background(
-                        GeometryReader { geo in
-                            Color.clear.preference(
-                                key: MiniPlayerFrameKey.self,
-                                value: geo.frame(in: .named("AuroraRootSpace"))
-                            )
-                        }
-                    )
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            interactiveFourTabBar
+            liquidGlassNavbar
                 .frame(maxWidth: 368)
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
-        .onChange(of: player.currentTrack?.id) { _, newID in
-            if newID == nil {
-                physics.updateMiniPlayerGeometry(.zero)
-            }
-        }
-        .onPreferenceChange(NavBarFrameKey.self) { barRect in
-            let trackRect = physics.trackFrame == .zero ? barRect.insetBy(dx: 4, dy: 3) : physics.trackFrame
-            physics.updateTrackGeometry(track: trackRect, navBar: barRect)
-        }
-        .onPreferenceChange(NavTrackFrameKey.self) { trackRect in
-            let barRect = physics.navBarFrame == .zero ? trackRect.insetBy(dx: -4, dy: -3) : physics.navBarFrame
-            physics.updateTrackGeometry(track: trackRect, navBar: barRect)
-        }
-        .onPreferenceChange(MiniPlayerFrameKey.self) { miniRect in
-            physics.updateMiniPlayerGeometry(miniRect)
-        }
         .animation(AuralysTheme.glassSpring, value: player.currentTrack?.id)
     }
 
-    // MARK: - 62pt Floating Capsule Bar + 56pt Interactive Track (1:1 from liquid-nav)
+    // MARK: - 3-Layer Optical Liquid Glass Navbar
 
-    private var interactiveFourTabBar: some View {
+    private var liquidGlassNavbar: some View {
+        let hBleed = LiquidLoupePhysics.horizontalBleed
+        let vBleed = LiquidLoupePhysics.verticalBleed
+
+        return ZStack {
+            // Layer 1a (OUTSIDE .layerEffect!): Real Live Hardware CoreAnimation Blur + Drop Shadows
+            HardwareGlassBackdrop(blurRadius: glassConfig.barBlur, overLight: glassConfig.overLight)
+                .clipShape(Capsule())
+                .frame(height: LiquidLoupePhysics.barHeight)
+                .shadow(
+                    color: Color.black.opacity(glassConfig.overLight ? 0.16 : 0.50),
+                    radius: 23,
+                    x: 0,
+                    y: 12
+                )
+                .shadow(
+                    color: Color.black.opacity(glassConfig.overLight ? 0.08 : 0.30),
+                    radius: 7,
+                    x: 0,
+                    y: 4
+                )
+                .allowsHitTesting(false)
+
+            // Layer 1b + Layer 2 + Layer 3 (PURE SWIFTUI ONLY -> Zero platform-view conflict!)
+            // Bleed padding gives the overflowing 114x80 Metal Liquid Loupe room above/below the 62pt bar!
+            pureSwiftUIOverlayAndTabs
+                .frame(height: LiquidLoupePhysics.barHeight)
+                .padding(.horizontal, hBleed)
+                .padding(.vertical, vBleed)
+                .layerEffect(
+                    ShaderLibrary.auroraLiquidLoupe(
+                        .float2(
+                            Float(physics.loupeCenterInNavContainer.x),
+                            Float(physics.loupeCenterInNavContainer.y)
+                        ),
+                        .float2(
+                            Float(physics.loupeScale.width),
+                            Float(physics.loupeScale.height)
+                        ),
+                        .float(Float(glassConfig.bezelWidth)),
+                        .float(Float(glassConfig.refraction)),
+                        .float(Float(glassConfig.chromatic)),
+                        .float(Float(physics.clampedMorph)),
+                        .float(glassConfig.overLight ? 1.0 : 0.0)
+                    ),
+                    maxSampleOffset: CGSize(width: 80, height: 80),
+                    isEnabled: physics.clampedMorph > 0.003
+                )
+                .padding(.horizontal, -hBleed)
+                .padding(.vertical, -vBleed)
+        }
+        .frame(height: LiquidLoupePhysics.barHeight)
+        .onPreferenceChange(NavTrackWidthKey.self) { width in
+            physics.updateTrackWidth(width)
+        }
+    }
+
+    private var pureSwiftUIOverlayAndTabs: some View {
         let inactiveColor = glassConfig.overLight
             ? Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.56)
             : Color.white.opacity(0.64)
@@ -92,12 +110,20 @@ struct FloatingLiquidGlassBottomDock: View {
             : Color.white.opacity(0.16)
 
         return ZStack {
-            // Exact 56pt Track (`width: min(360, 100vw - 36)`, `height: 56`)
+            // Layer 1b: Exact `liquid-nav` tintOpacity (38%), top-to-bottom depth & crisp 152deg 1px rim
+            LiquidBarGlassOverlay(
+                shape: Capsule(),
+                tintOpacity: glassConfig.tintOpacity / 100.0,
+                overLight: glassConfig.overLight
+            )
+            .allowsHitTesting(false)
+
+            // Layer 2: Exact 56pt Track (`4pt` inset left/right, `3pt` top/bottom)
             GeometryReader { trackGeo in
                 let tabW = max(1, trackGeo.size.width / CGFloat(tabs.count))
 
                 ZStack(alignment: .leading) {
-                    // Soft, clean, borderless resting active pill (melts seamlessly into the Liquid Loupe!)
+                    // Borderless resting active pill (melts smoothly into the overflowing Liquid Loupe!)
                     Capsule()
                         .fill(restPillColor)
                         .frame(width: tabW, height: trackGeo.size.height)
@@ -110,7 +136,7 @@ struct FloatingLiquidGlassBottomDock: View {
                         .opacity(physics.restPillOpacity)
                         .allowsHitTesting(false)
 
-                    // 4 Crisp Navigation Items (Custom vector icons matching liquid-nav & video 1:1)
+                    // 4 Crisp Navigation Items (Exact custom vector icons ported from liquid-nav)
                     HStack(spacing: 0) {
                         ForEach(Array(tabs.enumerated()), id: \.element.id) { idx, tab in
                             let isHighlighted = (physics.hoveredIndex ?? physics.activeIndex) == idx
@@ -165,26 +191,75 @@ struct FloatingLiquidGlassBottomDock: View {
                         }
                 )
                 .background(
-                    GeometryReader { innerGeo in
-                        Color.clear.preference(
-                            key: NavTrackFrameKey.self,
-                            value: innerGeo.frame(in: .named("AuroraRootSpace"))
-                        )
-                    }
+                    Color.clear.preference(key: NavTrackWidthKey.self, value: trackGeo.size.width)
                 )
             }
             .frame(height: 56)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, LiquidLoupePhysics.barHorizontalInset)
         }
-        .frame(height: 62)
-        .background(
-            GeometryReader { barGeo in
-                Color.clear.preference(
-                    key: NavBarFrameKey.self,
-                    value: barGeo.frame(in: .named("AuroraRootSpace"))
+    }
+}
+
+/// Exact CSS `.ios-bar-glass` surface: tintOpacity (`rgba(22,22,28,0.38)`), top-to-bottom glass depth,
+/// subtle inner shadow, and crisp 1px `152deg` diagonal Apple specular rim.
+struct LiquidBarGlassOverlay<S: InsettableShape>: View {
+    let shape: S
+    let tintOpacity: Double
+    let overLight: Bool
+
+    var body: some View {
+        let baseTint: Color = overLight
+            ? Color(red: 246.0 / 255.0, green: 248.0 / 255.0, blue: 252.0 / 255.0).opacity(tintOpacity)
+            : Color(red: 22.0 / 255.0, green: 22.0 / 255.0, blue: 28.0 / 255.0).opacity(tintOpacity)
+
+        ZStack {
+            shape.fill(baseTint)
+
+            // `.ios-bar-glass::before` subtle top-to-bottom depth
+            shape.fill(
+                LinearGradient(
+                    stops: overLight
+                        ? [
+                            .init(color: Color.white.opacity(0.24), location: 0.0),
+                            .init(color: Color.white.opacity(0.04), location: 0.40),
+                            .init(color: Color.black.opacity(0.04), location: 0.85),
+                            .init(color: Color.white.opacity(0.12), location: 1.0)
+                        ]
+                        : [
+                            .init(color: Color.white.opacity(0.08), location: 0.0),
+                            .init(color: Color.white.opacity(0.01), location: 0.35),
+                            .init(color: Color.black.opacity(0.08), location: 0.78),
+                            .init(color: Color.white.opacity(0.04), location: 1.0)
+                        ],
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
-            }
-        )
+            )
+
+            // `.ios-bar-glass::after` crisp 1px 152deg diagonal Apple specular rim
+            shape.strokeBorder(
+                LinearGradient(
+                    stops: overLight
+                        ? [
+                            .init(color: Color.white.opacity(0.96), location: 0.0),
+                            .init(color: Color.white.opacity(0.40), location: 0.22),
+                            .init(color: Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.18), location: 0.46),
+                            .init(color: Color.white.opacity(0.25), location: 0.68),
+                            .init(color: Color.white.opacity(0.92), location: 1.0)
+                        ]
+                        : [
+                            .init(color: Color.white.opacity(0.56), location: 0.0),
+                            .init(color: Color.white.opacity(0.28), location: 0.26),
+                            .init(color: Color.white.opacity(0.22), location: 0.50),
+                            .init(color: Color.white.opacity(0.28), location: 0.74),
+                            .init(color: Color.white.opacity(0.52), location: 1.0)
+                        ],
+                    startPoint: UnitPoint(x: 0.26, y: 0.0),
+                    endPoint: UnitPoint(x: 0.74, y: 1.0)
+                ),
+                lineWidth: 1.0
+            )
+        }
     }
 }
 
@@ -202,6 +277,7 @@ struct GlassMiniPlayerBar: View {
     }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
         let primaryFG: Color = glassConfig.overLight
             ? Color(red: 11.0 / 255.0, green: 13.0 / 255.0, blue: 20.0 / 255.0)
             : .white
@@ -304,8 +380,31 @@ struct GlassMiniPlayerBar: View {
             .padding(.bottom, 4)
         }
         .frame(height: 62)
+        .background {
+            ZStack {
+                HardwareGlassBackdrop(blurRadius: glassConfig.barBlur, overLight: glassConfig.overLight)
+                    .clipShape(shape)
+                LiquidBarGlassOverlay(
+                    shape: shape,
+                    tintOpacity: glassConfig.tintOpacity / 100.0,
+                    overLight: glassConfig.overLight
+                )
+            }
+        }
+        .shadow(
+            color: Color.black.opacity(glassConfig.overLight ? 0.14 : 0.44),
+            radius: 20,
+            x: 0,
+            y: 10
+        )
+        .shadow(
+            color: Color.black.opacity(glassConfig.overLight ? 0.08 : 0.24),
+            radius: 6,
+            x: 0,
+            y: 3
+        )
         .offset(x: swipeOffsetX * 0.3)
-        .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .contentShape(shape)
         .onTapGesture {
             Haptics.light()
             onTapExpand()

@@ -30,11 +30,13 @@ private final class DisplayLinkHolder {
 @MainActor
 final class LiquidLoupePhysics {
     static let tabCount: Int = 4
+    static let horizontalBleed: CGFloat = 20
+    static let verticalBleed: CGFloat = 26
+    static let barHorizontalInset: CGFloat = 4
+    static let barHeight: CGFloat = 62
 
-    // Layout geometry measured in AuroraRootSpace
-    var navBarFrame: CGRect = .zero
-    var miniPlayerFrame: CGRect = .zero
-    var trackFrame: CGRect = .zero
+    // Measured track width (360pt max on iPhone, matching `min(360px, 100vw - 36px)`)
+    private(set) var trackWidth: CGFloat = 340
 
     // Spring-simulated optical state
     private(set) var pos: CGFloat = 0
@@ -59,12 +61,8 @@ final class LiquidLoupePhysics {
     @ObservationIgnored private let displayLinkHolder = DisplayLinkHolder()
     @ObservationIgnored private weak var config: LiquidGlassConfig?
 
-    var hasValidGeometry: Bool {
-        navBarFrame.width > 10 && navBarFrame.height > 10 && trackFrame.width > 10
-    }
-
     var tabWidth: CGFloat {
-        max(1, trackFrame.width / CGFloat(Self.tabCount))
+        max(1, trackWidth / CGFloat(Self.tabCount))
     }
 
     var clampedMorph: Double {
@@ -79,10 +77,10 @@ final class LiquidLoupePhysics {
         CGSize(width: 1.0 + squash * 0.45, height: 1.0 - squash * 0.20)
     }
 
-    var loupeCenterInRoot: CGPoint {
-        guard trackFrame.width > 0 else { return .zero }
-        let cx = trackFrame.minX + pos + tabWidth / 2.0
-        let cy = trackFrame.midY
+    /// Exact local center inside the pure-SwiftUI Optical NavBar container (0.0pt drift guaranteed!)
+    var loupeCenterInNavContainer: CGPoint {
+        let cx = Self.horizontalBleed + Self.barHorizontalInset + pos + tabWidth / 2.0
+        let cy = Self.verticalBleed + Self.barHeight / 2.0
         return CGPoint(x: cx, y: cy)
     }
 
@@ -96,7 +94,14 @@ final class LiquidLoupePhysics {
 
     func bind(config: LiquidGlassConfig, initialTabIndex: Int) {
         self.config = config
-        self.activeIndex = max(0, min(Self.tabCount - 1, initialTabIndex))
+        let clamped = max(0, min(Self.tabCount - 1, initialTabIndex))
+        self.activeIndex = clamped
+        let exactX = CGFloat(clamped) * tabWidth
+        self.pos = exactX
+        self.posTarget = exactX
+        self.posVel = 0
+        self.hasSyncedInitialPos = true
+
         if config.effectiveAlwaysShowLens {
             morph = 1.0
             morphTarget = 1.0
@@ -105,27 +110,21 @@ final class LiquidLoupePhysics {
         wakeLoop()
     }
 
-    func updateTrackGeometry(track: CGRect, navBar: CGRect) {
-        let widthChanged = abs(track.width - trackFrame.width) > 0.5
-        trackFrame = track
-        navBarFrame = navBar
-
-        if !hasSyncedInitialPos || widthChanged {
-            hasSyncedInitialPos = true
-            let exactX = CGFloat(activeIndex) * tabWidth
-            pos = exactX
-            posTarget = exactX
-            posVel = 0
-        }
+    func updateTrackWidth(_ newWidth: CGFloat) {
+        guard newWidth > 40 else { return }
+        let widthChanged = abs(newWidth - trackWidth) > 0.5
+        guard widthChanged || !hasSyncedInitialPos else { return }
+        trackWidth = newWidth
+        hasSyncedInitialPos = true
+        let exactX = CGFloat(activeIndex) * tabWidth
+        pos = exactX
+        posTarget = exactX
+        posVel = 0
         if config?.effectiveAlwaysShowLens == true {
             morph = 1.0
             morphTarget = 1.0
             wakeLoop()
         }
-    }
-
-    func updateMiniPlayerGeometry(_ rect: CGRect) {
-        miniPlayerFrame = rect
     }
 
     func syncExternalTabSelection(_ index: Int) {
@@ -201,21 +200,12 @@ final class LiquidLoupePhysics {
         wakeLoop()
     }
 
-    func cancelInteraction() {
-        guard isPointerDown else { return }
-        isPointerDown = false
-        isDragging = false
-        hoveredIndex = nil
-        posTarget = CGFloat(activeIndex) * tabWidth
-        wakeLoop()
-    }
-
     // MARK: - Helpers
 
     private func localXToPillLeft(_ localX: CGFloat) -> CGFloat {
         let tw = tabWidth
         var desired = localX - tw / 2.0
-        let maxLeft = max(0, trackFrame.width - tw)
+        let maxLeft = max(0, trackWidth - tw)
         if desired < 0 {
             desired *= 0.22
         } else if desired > maxLeft {
@@ -230,7 +220,7 @@ final class LiquidLoupePhysics {
         return max(0, min(Self.tabCount - 1, raw))
     }
 
-    // MARK: - 120Hz ProMotion CADisplayLink Loop
+    // MARK: - 120Hz ProMotion CADisplayLink Loop (Zero per-frame allocations)
 
     private func setupDisplayLinkIfNeeded() {
         guard displayLinkHolder.link == nil else { return }

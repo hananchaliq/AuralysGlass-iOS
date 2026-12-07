@@ -48,11 +48,12 @@ actor ImageCacheStore {
             }
 
             guard let decoded = UIImage(data: rawData) else { return nil }
+            let cropped = Self.trimLetterboxIfNeeded(decoded, url: url)
             let target = CGSize(width: maxPixelSize, height: maxPixelSize)
-            if let thumb = await decoded.byPreparingThumbnail(ofSize: target) {
+            if let thumb = await cropped.byPreparingThumbnail(ofSize: target) {
                 return thumb
             }
-            return decoded
+            return cropped
         }
 
         inFlight[cacheKey] = task
@@ -94,6 +95,29 @@ actor ImageCacheStore {
         let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
         let name = digest.prefix(12).map { String(format: "%02x", $0) }.joined()
         return diskDirectory.appendingPathComponent("\(name).img")
+    }
+
+    /// Trims standard 4:3 YouTube `hqdefault.jpg` top/bottom black letterbox bars into a clean full-bleed square.
+    private static func trimLetterboxIfNeeded(_ image: UIImage, url: URL) -> UIImage {
+        guard url.absoluteString.contains("ytimg.com"),
+              url.absoluteString.contains("hqdefault"),
+              let cg = image.cgImage else {
+            return image
+        }
+        let w = CGFloat(cg.width)
+        let h = CGFloat(cg.height)
+        guard w > h, h > 0 else { return image }
+        // YouTube 480x360 hqdefault embeds 16:9 content (480x270) centered vertically -> 45px black top & bottom
+        let innerH = h * 0.74
+        let side = min(w, innerH)
+        let cropRect = CGRect(
+            x: (w - side) * 0.5,
+            y: (h - side) * 0.5,
+            width: side,
+            height: side
+        ).integral
+        guard let cut = cg.cropping(to: cropRect) else { return image }
+        return UIImage(cgImage: cut, scale: image.scale, orientation: image.imageOrientation)
     }
 }
 
