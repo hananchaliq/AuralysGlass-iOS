@@ -222,8 +222,10 @@ def main() -> int:
     for mf in metal_files:
         errors.extend(check_swift_file(mf))
         mtext = mf.read_text(encoding="utf-8")
-        if "[[ stitchable ]]" not in mtext:
-            errors.append(f"{mf.relative_to(ROOT)}: missing [[ stitchable ]] SwiftUI Metal entrypoint")
+        has_stitchable = "[[ stitchable ]]" in mtext
+        has_render_pipeline = ("vertex " in mtext and "fragment " in mtext)
+        if not (has_stitchable or has_render_pipeline):
+            errors.append(f"{mf.relative_to(ROOT)}: missing [[ stitchable ]] or vertex/fragment Metal entrypoints")
 
     if errors:
         print("VERIFICATION FAILED:")

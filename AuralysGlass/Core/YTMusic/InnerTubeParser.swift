@@ -51,6 +51,68 @@ enum InnerTubeParser {
         }
     }
 
+    /// Parses Indonesian & English YouTube Music play/view strings safely using bounded metric matching:
+    /// e.g. "267 jt pemutaran", "1,4 M pemutaran", "850 rb pemutaran", "15.400 pemutaran",
+    /// "1.2B plays", "45M views", "850,000 views", "1,234,567 plays".
+    /// Never false-positives on artist names like "Coldplay • 2002" or "Playboi Carti 2".
+    static func parsePlayCountEstimate(_ raw: String) -> Int64? {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return nil }
+
+        let pattern = #"(?:^|[\s•·,|])([0-9]+(?:[.,][0-9]+)*)\s*(miliar|milyar|jt|juta|rb|ribu|b|m|k)?\s*(pemutaran|ditonton|plays|play|views|view)\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return nil }
+        let nsRange = NSRange(lower.startIndex..., in: lower)
+        guard let match = regex.firstMatch(in: lower, range: nsRange),
+              let numRange = Range(match.range(at: 1), in: lower),
+              let metricRange = Range(match.range(at: 3), in: lower) else {
+            return nil
+        }
+
+        let rawNum = String(lower[numRange])
+        let metricWord = String(lower[metricRange])
+
+        var unit = ""
+        if match.numberOfRanges > 2, let unitRange = Range(match.range(at: 2), in: lower) {
+            unit = String(lower[unitRange]).lowercased()
+        }
+
+        let normalizedNum: String
+        if unit.isEmpty {
+            // Plain counts like "850,000 views", "15.400 pemutaran", or "1,234,567 plays" use separators for thousands grouping
+            normalizedNum = rawNum
+                .replacingOccurrences(of: ",", with: "")
+                .replacingOccurrences(of: ".", with: "")
+        } else {
+            normalizedNum = rawNum.replacingOccurrences(of: ",", with: ".")
+        }
+        guard let baseNumber = Double(normalizedNum), baseNumber > 0 else { return nil }
+
+        let multiplier: Double
+        switch unit {
+        case "miliar", "milyar", "b":
+            multiplier = 1_000_000_000
+        case "jt", "juta":
+            multiplier = 1_000_000
+        case "m":
+            // In Indonesian "M" means Miliar (1B); in English "M" means Million (1M)
+            multiplier = (metricWord == "pemutaran" || metricWord == "ditonton") ? 1_000_000_000 : 1_000_000
+        case "rb", "ribu", "k":
+            multiplier = 1_000
+        default:
+            multiplier = 1
+        }
+
+        return Int64((baseNumber * multiplier).rounded())
+    }
+
+    static func isPlayCountToken(_ raw: String) -> Bool {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.hasSuffix("plays")
+            || lower.hasSuffix("views")
+            || lower.contains("pemutaran")
+            || lower.contains("ditonton")
+    }
+
     private static func isExplicitItem(_ dict: [String: Any]) -> Bool {
         guard let badges = dict["badges"] as? [[String: Any]] else { return false }
         for badge in badges {
@@ -89,22 +151,32 @@ enum InnerTubeParser {
         var artistParts: [String] = []
         var album: String?
         var duration: Double = 0
+        var playCountEstimate: Int64?
 
         if let first = flexColumns.first?["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any] {
             title = joinedRunsText(first["text"])
         }
 
-        if flexColumns.count > 1,
-           let second = flexColumns[1]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any],
-           let textDict = second["text"] as? [String: Any],
-           let runs = textDict["runs"] as? [[String: Any]] {
+        for colIdx in 1..<flexColumns.count {
+            guard let col = flexColumns[colIdx]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any],
+                  let textDict = col["text"] as? [String: Any],
+                  let runs = textDict["runs"] as? [[String: Any]] else {
+                continue
+            }
             for run in runs {
                 guard let text = run["text"] as? String else { continue }
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.isEmpty || trimmed == "•" || trimmed == "·" || trimmed == "," || trimmed == "&" {
                     continue
                 }
-                if trimmed == "Song" || trimmed == "Video" || trimmed == "Single" || trimmed == "EP" {
+                if trimmed == "Song" || trimmed == "Video" || trimmed == "Single" || trimmed == "EP" || trimmed == "Lagu" {
+                    continue
+                }
+                if let parsedPlays = parsePlayCountEstimate(trimmed) {
+                    playCountEstimate = max(playCountEstimate ?? 0, parsedPlays)
+                    continue
+                }
+                if isPlayCountToken(trimmed) {
                     continue
                 }
                 let parsedDur = parseDurationSeconds(trimmed)
@@ -120,7 +192,7 @@ enum InnerTubeParser {
                         continue
                     }
                 }
-                if !trimmed.lowercased().hasSuffix("plays") && !trimmed.lowercased().hasSuffix("views") {
+                if colIdx == 1 {
                     artistParts.append(trimmed)
                 }
             }
@@ -143,7 +215,8 @@ enum InnerTubeParser {
             album: album,
             durationSeconds: duration,
             thumbnailURL: artwork,
-            isExplicit: isExplicitItem(item)
+            isExplicit: isExplicitItem(item),
+            playCountEstimate: playCountEstimate
         )
     }
 
@@ -192,15 +265,31 @@ enum InnerTubeParser {
         if let nav = item["navigationEndpoint"] as? [String: Any] {
             if let watch = nav["watchEndpoint"] as? [String: Any],
                let videoId = watch["videoId"] as? String, !videoId.isEmpty {
-                let cleanedArtist = subtitle
-                    .replacingOccurrences(of: "Song • ", with: "")
-                    .replacingOccurrences(of: "Video • ", with: "")
+                var artistSegments: [String] = []
+                var playCountEstimate: Int64?
+                let rawSegments = subtitle.components(separatedBy: "•")
+                for seg in rawSegments {
+                    let trimmed = seg.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty || trimmed == "Song" || trimmed == "Video" || trimmed == "Lagu" || trimmed == "Single" || trimmed == "EP" {
+                        continue
+                    }
+                    if let parsedPlays = parsePlayCountEstimate(trimmed) {
+                        playCountEstimate = max(playCountEstimate ?? 0, parsedPlays)
+                        continue
+                    }
+                    if isPlayCountToken(trimmed) {
+                        continue
+                    }
+                    artistSegments.append(trimmed)
+                }
+                let cleanedArtist = artistSegments.joined(separator: ", ")
                 let track = Track(
                     id: videoId,
                     title: title,
                     artist: cleanedArtist.isEmpty ? "YouTube Music" : cleanedArtist,
                     thumbnailURL: artwork,
-                    playlistId: watch["playlistId"] as? String
+                    playlistId: watch["playlistId"] as? String,
+                    playCountEstimate: playCountEstimate
                 )
                 return (track, nil)
             }
@@ -513,7 +602,7 @@ enum InnerTubeParser {
             guard let renderer = tab["tabRenderer"] as? [String: Any] else { continue }
             let tabTitle = (renderer["title"] as? String ?? "").lowercased()
 
-            if tabTitle.contains("lyric"),
+            if (tabTitle.contains("lyric") || tabTitle.contains("lirik")),
                let endpoint = renderer["endpoint"] as? [String: Any],
                let browse = endpoint["browseEndpoint"] as? [String: Any],
                let browseId = browse["browseId"] as? String {
@@ -526,19 +615,24 @@ enum InnerTubeParser {
                let panel = queueContent["playlistPanelRenderer"] as? [String: Any],
                let panelContents = panel["contents"] as? [[String: Any]] {
                 for item in panelContents {
-                    if let videoRenderer = item["playlistPanelVideoRenderer"] as? [String: Any],
+                    let directVideo = item["playlistPanelVideoRenderer"] as? [String: Any]
+                    let wrappedVideo = ((item["playlistPanelVideoWrapperRenderer"] as? [String: Any])?["primaryRenderer"] as? [String: Any])?["playlistPanelVideoRenderer"] as? [String: Any]
+                    if let videoRenderer = directVideo ?? wrappedVideo,
                        let videoId = videoRenderer["videoId"] as? String {
                         let title = joinedRunsText(videoRenderer["title"])
                         let artist = joinedRunsText(videoRenderer["shortBylineText"])
+                        let longByline = joinedRunsText(videoRenderer["longBylineText"])
                         let duration = parseDurationSeconds(joinedRunsText(videoRenderer["lengthText"]))
                         let thumb = bestThumbnailURL(from: videoRenderer["thumbnail"])
+                        let plays = parsePlayCountEstimate(longByline) ?? parsePlayCountEstimate(artist)
                         if !title.isEmpty {
                             tracks.append(Track(
                                 id: videoId,
                                 title: title,
                                 artist: artist.isEmpty ? "YouTube Music" : artist,
                                 durationSeconds: duration,
-                                thumbnailURL: thumb
+                                thumbnailURL: thumb,
+                                playCountEstimate: plays
                             ))
                         }
                     }
@@ -547,6 +641,23 @@ enum InnerTubeParser {
         }
 
         return (tracks, lyricsBrowseId)
+    }
+
+    // MARK: - YT Music Account Listening History (`FEmusic_history`)
+
+    static func parseHistoryTracks(from json: [String: Any]) -> [Track] {
+        var tracks: [Track] = []
+        var dummyDesc: String? = nil
+        var dummyArt: URL? = nil
+        extractTracksRecursively(
+            in: json,
+            fallbackArtwork: nil,
+            tracks: &tracks,
+            description: &dummyDesc,
+            artwork: &dummyArt
+        )
+        var seen = Set<String>()
+        return tracks.filter { seen.insert($0.id).inserted }
     }
 
     // MARK: - Account Profile

@@ -202,13 +202,13 @@ struct SettingsView: View {
                         HStack {
                             Text("Aplikasi")
                             Spacer()
-                            Text("Aurora v3.0 (iOS Liquid Glass)")
+                            Text("Aurora v4.0 (iOS Liquid Glass)")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                         HStack {
                             Text("Core Engine")
                             Spacer()
-                            Text("Metrolist 2026 + Metal Optics • Ad-Free")
+                            Text("Metrolist 2026 + 2-Pass Metal Optics • Ad-Free")
                                 .foregroundStyle(AuralysTheme.accentMint)
                         }
                         HStack {

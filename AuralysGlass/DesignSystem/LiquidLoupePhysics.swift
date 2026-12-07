@@ -20,23 +20,40 @@ private final class DisplayLinkHolder {
     }
 }
 
-/// Exact 120Hz ProMotion spring-physics port of `liquid-nav/src/App.tsx`:
+/// Shared exact geometry constants & 120Hz ProMotion spring-physics port of `liquid-nav/src/App.tsx`:
 /// - Pill Position Spring: stiff 460/250, damp 31/21 with exponential damping
 /// - Inflate / Deflate Morph Spring: stiff 310/210, damp 21/22
 /// - Velocity-Driven Jelly Squash & Stretch: desired = min(0.26, speed/1550 * jelly), stiff 300, damp 19
 /// - Rubber-band overscroll (* 0.22) at ends, 0.28s flightBoost on tab switch, 0.14s pulse on same-tab tap
-/// - Auto-pauses CADisplayLink at 0% CPU the moment the springs settle!
+/// - Auto-pauses CADisplayLink at 0% CPU the moment the springs settle.
 @Observable
 @MainActor
 final class LiquidLoupePhysics {
     static let tabCount: Int = 4
-    static let horizontalBleed: CGFloat = 20
-    static let verticalBleed: CGFloat = 26
+    static let maxDockWidth: CGFloat = 368
+    static let dockHorizontalPadding: CGFloat = 14
     static let barHorizontalInset: CGFloat = 4
     static let barHeight: CGFloat = 62
+    static let trackHeight: CGFloat = 56
+    static let miniHeight: CGFloat = 60
+    static let dockGap: CGFloat = 10
+    static let stripHeadroomAboveMini: CGFloat = 34
+
+    // Single source of truth for bottom strip geometry across Metal, Layer 2 Visuals & Hit Overlay
+    static func bottomMargin(safeAreaBottom: CGFloat) -> CGFloat {
+        max(safeAreaBottom + 6, 14)
+    }
+
+    static func stripHeight(safeAreaBottom: CGFloat) -> CGFloat {
+        bottomMargin(safeAreaBottom: safeAreaBottom) + barHeight + dockGap + miniHeight + stripHeadroomAboveMini
+    }
+
+    static func dockWidth(forContainerWidth width: CGFloat) -> CGFloat {
+        min(maxDockWidth, max(240, width - dockHorizontalPadding * 2))
+    }
 
     // Measured track width (360pt max on iPhone, matching `min(360px, 100vw - 36px)`)
-    private(set) var trackWidth: CGFloat = 340
+    private(set) var trackWidth: CGFloat = 360
 
     // Spring-simulated optical state
     private(set) var pos: CGFloat = 0
@@ -44,11 +61,26 @@ final class LiquidLoupePhysics {
     private(set) var squash: CGFloat = 0
     private(set) var hoveredIndex: Int? = nil
     private(set) var activeIndex: Int = 0
+    private(set) var isAnimating: Bool = false
+
+    /// Launch-only fractional tab offset (e.g. `--preview-lens-offset 0.45`) for mid-glide CI verification.
+    let previewTabOffset: CGFloat?
 
     init(initialTabIndex: Int = 0) {
         let clamped = max(0, min(Self.tabCount - 1, initialTabIndex))
         self.activeIndex = clamped
-        let initialPos = CGFloat(clamped) * (340.0 / CGFloat(Self.tabCount))
+
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "--preview-lens-offset"),
+           idx + 1 < args.count,
+           let parsed = Double(args[idx + 1]) {
+            self.previewTabOffset = CGFloat(max(0.0, min(Double(Self.tabCount - 1), parsed)))
+        } else {
+            self.previewTabOffset = nil
+        }
+
+        let startSlot = self.previewTabOffset ?? CGFloat(clamped)
+        let initialPos = startSlot * (360.0 / CGFloat(Self.tabCount))
         self.pos = initialPos
         self.posTarget = initialPos
     }
@@ -85,13 +117,6 @@ final class LiquidLoupePhysics {
         CGSize(width: 1.0 + squash * 0.45, height: 1.0 - squash * 0.20)
     }
 
-    /// Exact local center inside the pure-SwiftUI Optical NavBar container (0.0pt drift guaranteed!)
-    var loupeCenterInNavContainer: CGPoint {
-        let cx = Self.horizontalBleed + Self.barHorizontalInset + pos + tabWidth / 2.0
-        let cy = Self.verticalBleed + Self.barHeight / 2.0
-        return CGPoint(x: cx, y: cy)
-    }
-
     var loupeScale: CGSize {
         let pop = CGFloat(config?.loupePop ?? LiquidGlassConfig.defaultLoupePop)
         let baseScale = 0.76 + morph * (pop - 0.76)
@@ -100,11 +125,24 @@ final class LiquidLoupePhysics {
         return CGSize(width: sx, height: sy)
     }
 
+    /// Exact loupe center inside the bottom strip coordinate space (`0...stripWidth`, `0...stripHeight`).
+    func loupeCenterInStrip(containerWidth: CGFloat, safeAreaBottom: CGFloat) -> CGPoint {
+        let dockW = Self.dockWidth(forContainerWidth: containerWidth)
+        let actualTrackW = max(40, dockW - Self.barHorizontalInset * 2)
+        let trackLeft = (containerWidth - actualTrackW) / 2.0
+        let cx = trackLeft + pos + (actualTrackW / CGFloat(Self.tabCount)) / 2.0
+        let stripH = Self.stripHeight(safeAreaBottom: safeAreaBottom)
+        let margin = Self.bottomMargin(safeAreaBottom: safeAreaBottom)
+        let cy = stripH - margin - Self.barHeight / 2.0
+        return CGPoint(x: cx, y: cy)
+    }
+
     func bind(config: LiquidGlassConfig, initialTabIndex: Int) {
         self.config = config
         let clamped = max(0, min(Self.tabCount - 1, initialTabIndex))
         self.activeIndex = clamped
-        let exactX = CGFloat(clamped) * tabWidth
+        let targetSlot = previewTabOffset ?? CGFloat(clamped)
+        let exactX = targetSlot * tabWidth
         self.pos = exactX
         self.posTarget = exactX
         self.posVel = 0
@@ -113,6 +151,10 @@ final class LiquidLoupePhysics {
         if config.effectiveAlwaysShowLens {
             morph = 1.0
             morphTarget = 1.0
+            if let previewTabOffset {
+                hoveredIndex = max(0, min(Self.tabCount - 1, Int(previewTabOffset.rounded())))
+                squash = 0.055
+            }
         }
         setupDisplayLinkIfNeeded()
         wakeLoop()
@@ -124,7 +166,8 @@ final class LiquidLoupePhysics {
         guard widthChanged || !hasSyncedInitialPos else { return }
         trackWidth = newWidth
         hasSyncedInitialPos = true
-        let exactX = CGFloat(activeIndex) * tabWidth
+        let targetSlot = previewTabOffset ?? CGFloat(activeIndex)
+        let exactX = targetSlot * tabWidth
         pos = exactX
         posTarget = exactX
         posVel = 0
@@ -208,6 +251,16 @@ final class LiquidLoupePhysics {
         wakeLoop()
     }
 
+    /// Safely deflates the loupe if iOS interrupts/cancels the DragGesture (home bar swipe, Control Center, call).
+    func cancelActiveTouch() {
+        guard isPointerDown else { return }
+        isPointerDown = false
+        isDragging = false
+        hoveredIndex = nil
+        posTarget = CGFloat(activeIndex) * tabWidth
+        wakeLoop()
+    }
+
     // MARK: - Helpers
 
     private func localXToPillLeft(_ localX: CGFloat) -> CGFloat {
@@ -248,6 +301,7 @@ final class LiquidLoupePhysics {
 
     private func wakeLoop() {
         setupDisplayLinkIfNeeded()
+        isAnimating = true
         if displayLinkHolder.link?.isPaused == true {
             lastTimestamp = 0
             displayLinkHolder.link?.isPaused = false
@@ -266,6 +320,16 @@ final class LiquidLoupePhysics {
         let cfg = config
         let alwaysLens = cfg?.effectiveAlwaysShowLens ?? false
         let jelly = cfg?.jelly ?? LiquidGlassConfig.defaultJelly
+
+        // Hold exact synthetic mid-glide frame for CI Simulator screenshot verification
+        if previewTabOffset != nil && !isPointerDown && alwaysLens {
+            morph = 1.0
+            morphTarget = 1.0
+            squash = 0.055
+            isAnimating = false
+            displayLinkHolder.link?.isPaused = true
+            return
+        }
 
         // 1. Pill Position Spring
         let posStiff: Double = isDragging ? 460.0 : 250.0
@@ -309,6 +373,7 @@ final class LiquidLoupePhysics {
             morphVel = 0
             squash = 0
             squashVel = 0
+            isAnimating = false
             displayLinkHolder.link?.isPaused = true
         }
     }

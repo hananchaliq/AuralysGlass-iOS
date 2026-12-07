@@ -32,7 +32,17 @@ struct AuroraApp: App {
                     if authManager.isSignedIn {
                         Task {
                             await authManager.refreshProfile()
+                            await playerEngine.syncYTMusicAccountData()
                         }
+                    }
+                }
+                .onChange(of: authManager.session?.updatedAt) { _, newValue in
+                    if newValue != nil && authManager.isSignedIn {
+                        Task {
+                            await playerEngine.syncYTMusicAccountData()
+                        }
+                    } else if newValue == nil {
+                        playerEngine.clearSyncedAccountData()
                     }
                 }
         }

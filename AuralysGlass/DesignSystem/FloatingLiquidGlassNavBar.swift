@@ -1,22 +1,15 @@
 import SwiftUI
 
-private struct NavTrackWidthKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        let next = nextValue()
-        if next > 10 { value = next }
-    }
-}
-
-/// 3-Layer iOS 26/27 Optical Liquid Glass Bottom Dock (1:1 port of `liquid-nav` + Reference Video):
-/// - Layer 1a (Sibling behind): Live hardware CoreAnimation `HardwareGlassBackdrop` (`blur: 7px`, live feed visible!)
-/// - Layer 1b + Layer 2 (Pure SwiftUI): `rgba(22,22,28,38%)` tint + depth + `152deg` 1px Apple rim + resting pill + 4 vector tabs
-/// - Layer 3 (Metal `.layerEffect(auroraLiquidLoupe)` on the pure-SwiftUI navbar container):
-///   114x80 overflowing Snell's Law + RGB Chromatic Aberration loupe ON TOP of the rim, icons & labels — zero UIKit conflict!
-struct FloatingLiquidGlassBottomDock: View {
-    @Binding var selectedTab: AppTab
+/// Layer 2 Pure Visual Dock captured at 2x Retina into Metal `foregroundTex`:
+/// - Renders ONLY the crisp foreground controls (Mini-Player top white progress line, artwork,
+///   marquee title, artist, heart, solid white Play/Pause circle, next button, Borderless Resting Pill,
+///   and 4 exact `AuroraTabIcon` vector tabs & labels).
+/// - Contains ZERO glass fill, blur, or rim — `MetalLiquidDockView` renders the real 220%-saturated
+///   curved-edge glass behind it and the crystal-clear overflowing `114x80` Liquid Loupe on top!
+struct LiquidDockVisualLayer: View {
     let physics: LiquidLoupePhysics
-    let onExpandPlayer: () -> Void
+    let safeAreaBottom: CGFloat
+    let miniSwipeOffsetX: CGFloat
 
     @Environment(AudioPlayerEngine.self) private var player
     @Environment(LiquidGlassConfig.self) private var glassConfig
@@ -24,81 +17,112 @@ struct FloatingLiquidGlassBottomDock: View {
     private let tabs = AppTab.allCases
 
     var body: some View {
-        VStack(spacing: 10) {
-            if let track = player.currentTrack {
-                GlassMiniPlayerBar(track: track, onTapExpand: onExpandPlayer)
-                    .frame(maxWidth: 368)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+        GeometryReader { geo in
+            let dockW = LiquidLoupePhysics.dockWidth(forContainerWidth: geo.size.width)
+            let bottomM = LiquidLoupePhysics.bottomMargin(safeAreaBottom: safeAreaBottom)
+
+            VStack(spacing: LiquidLoupePhysics.dockGap) {
+                if let track = player.currentTrack {
+                    miniPlayerVisual(track: track, width: dockW)
+                        .offset(x: miniSwipeOffsetX * 0.3)
+                }
+
+                navbarVisual(dockWidth: dockW)
             }
-
-            liquidGlassNavbar
-                .frame(maxWidth: 368)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
+            .padding(.bottom, bottomM)
         }
-        .padding(.horizontal, 14)
-        .padding(.bottom, 6)
-        .animation(AuralysTheme.glassSpring, value: player.currentTrack?.id)
+        .allowsHitTesting(false)
     }
 
-    // MARK: - 3-Layer Optical Liquid Glass Navbar
+    // MARK: - Mini-Player Layer 2 Visuals (Matches Reference Video frame_020 & Approved Preview)
 
-    private var liquidGlassNavbar: some View {
-        let hBleed = LiquidLoupePhysics.horizontalBleed
-        let vBleed = LiquidLoupePhysics.verticalBleed
+    private func miniPlayerVisual(track: Track, width: CGFloat) -> some View {
+        let primaryFG: Color = glassConfig.overLight
+            ? Color(red: 11.0 / 255.0, green: 13.0 / 255.0, blue: 20.0 / 255.0)
+            : .white
+        let secondaryFG: Color = glassConfig.overLight
+            ? Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.68)
+            : Color.white.opacity(0.72)
 
-        return ZStack {
-            // Layer 1a (OUTSIDE .layerEffect!): Real Live Hardware CoreAnimation Blur + Drop Shadows
-            HardwareGlassBackdrop(blurRadius: glassConfig.barBlur, overLight: glassConfig.overLight)
-                .clipShape(Capsule())
-                .frame(height: LiquidLoupePhysics.barHeight)
-                .shadow(
-                    color: Color.black.opacity(glassConfig.overLight ? 0.16 : 0.50),
-                    radius: 23,
-                    x: 0,
-                    y: 12
-                )
-                .shadow(
-                    color: Color.black.opacity(glassConfig.overLight ? 0.08 : 0.30),
-                    radius: 7,
-                    x: 0,
-                    y: 4
-                )
-                .allowsHitTesting(false)
+        let progress: Double = player.duration > 0
+            ? min(max(player.currentTime / player.duration, 0), 1)
+            : 0
 
-            // Layer 1b + Layer 2 + Layer 3 (PURE SWIFTUI ONLY -> Zero platform-view conflict!)
-            // Bleed padding gives the overflowing 114x80 Metal Liquid Loupe room above/below the 62pt bar!
-            pureSwiftUIOverlayAndTabs
-                .frame(height: LiquidLoupePhysics.barHeight)
-                .padding(.horizontal, hBleed)
-                .padding(.vertical, vBleed)
-                .layerEffect(
-                    ShaderLibrary.auroraLiquidLoupe(
-                        .float2(
-                            Float(physics.loupeCenterInNavContainer.x),
-                            Float(physics.loupeCenterInNavContainer.y)
-                        ),
-                        .float2(
-                            Float(physics.loupeScale.width),
-                            Float(physics.loupeScale.height)
-                        ),
-                        .float(Float(glassConfig.bezelWidth)),
-                        .float(Float(glassConfig.refraction)),
-                        .float(Float(glassConfig.chromatic)),
-                        .float(Float(physics.clampedMorph)),
-                        .float(glassConfig.overLight ? 1.0 : 0.0)
-                    ),
-                    maxSampleOffset: CGSize(width: 80, height: 80),
-                    isEnabled: physics.clampedMorph > 0.003
-                )
-                .padding(.horizontal, -hBleed)
-                .padding(.vertical, -vBleed)
+        return ZStack(alignment: .top) {
+            // Thin crisp white progress line along the TOP edge (exact match to Reference Video!)
+            GeometryReader { barGeo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(primaryFG.opacity(0.14))
+                    Capsule()
+                        .fill(primaryFG.opacity(0.92))
+                        .frame(width: max(6, barGeo.size.width * progress))
+                }
+            }
+            .frame(height: 2.2)
+            .padding(.horizontal, 26)
+            .padding(.top, 2.5)
+
+            // Artwork + Title/Artist + Heart + Luminous White Play/Pause + Next
+            HStack(spacing: 10) {
+                CachedArtworkView(url: track.thumbnailURL, cornerRadius: 10, maxPixelSize: 160)
+                    .frame(width: 42, height: 42)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    MarqueeText(
+                        text: track.title,
+                        font: .system(size: 13.5, weight: .semibold),
+                        color: primaryFG
+                    )
+
+                    Text(track.artist)
+                        .font(.system(size: 11.5, weight: .regular))
+                        .foregroundStyle(secondaryFG)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: 5) {
+                    Image(systemName: player.isLiked(track.id) ? "heart.fill" : "heart")
+                        .font(.system(size: 17.5, weight: .medium))
+                        .foregroundStyle(player.isLiked(track.id) ? AuralysTheme.accentRose : primaryFG.opacity(0.92))
+                        .frame(width: 34, height: 40)
+
+                    ZStack {
+                        Circle()
+                            .fill(glassConfig.overLight ? Color.black : Color.white)
+                            .frame(width: 37, height: 37)
+
+                        if player.isBuffering {
+                            ProgressView()
+                                .tint(glassConfig.overLight ? .white : .black)
+                                .scaleEffect(0.72)
+                        } else {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 15.5, weight: .bold))
+                                .foregroundStyle(glassConfig.overLight ? .white : .black)
+                                .offset(x: player.isPlaying ? 0 : 1)
+                        }
+                    }
+                    .frame(width: 40, height: 40)
+
+                    Image(systemName: "forward.fill")
+                        .font(.system(size: 15.5, weight: .semibold))
+                        .foregroundStyle(primaryFG)
+                        .frame(width: 32, height: 40)
+                }
+            }
+            .padding(.horizontal, 11)
+            .frame(maxHeight: .infinity)
         }
-        .frame(height: LiquidLoupePhysics.barHeight)
-        .onPreferenceChange(NavTrackWidthKey.self) { width in
-            physics.updateTrackWidth(width)
-        }
+        .frame(width: width, height: LiquidLoupePhysics.miniHeight)
+        .clipShape(Capsule())
     }
 
-    private var pureSwiftUIOverlayAndTabs: some View {
+    // MARK: - Bottom Navbar Layer 2 Visuals (Borderless Resting Pill + 4 Vector Tabs)
+
+    private func navbarVisual(dockWidth: CGFloat) -> some View {
         let inactiveColor = glassConfig.overLight
             ? Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.56)
             : Color.white.opacity(0.64)
@@ -109,328 +133,227 @@ struct FloatingLiquidGlassBottomDock: View {
             ? Color.white.opacity(0.56)
             : Color.white.opacity(0.16)
 
-        return ZStack {
-            // Layer 1b: Exact `liquid-nav` tintOpacity (38%), top-to-bottom depth & crisp 152deg 1px rim
-            LiquidBarGlassOverlay(
-                shape: Capsule(),
-                tintOpacity: glassConfig.tintOpacity / 100.0,
-                overLight: glassConfig.overLight
-            )
-            .allowsHitTesting(false)
+        let trackW = max(40, dockWidth - LiquidLoupePhysics.barHorizontalInset * 2)
+        let tabW = max(1, trackW / CGFloat(tabs.count))
 
-            // Layer 2: Exact 56pt Track (`4pt` inset left/right, `3pt` top/bottom)
-            GeometryReader { trackGeo in
-                let tabW = max(1, trackGeo.size.width / CGFloat(tabs.count))
+        return ZStack(alignment: .leading) {
+            // Borderless resting active pill (melts smoothly into the overflowing Metal Liquid Loupe)
+            Capsule()
+                .fill(restPillColor)
+                .frame(width: tabW, height: LiquidLoupePhysics.trackHeight)
+                .scaleEffect(
+                    x: physics.restPillScale.width,
+                    y: physics.restPillScale.height,
+                    anchor: .center
+                )
+                .offset(x: physics.pos)
+                .opacity(physics.restPillOpacity)
 
-                ZStack(alignment: .leading) {
-                    // Borderless resting active pill (melts smoothly into the overflowing Liquid Loupe!)
-                    Capsule()
-                        .fill(restPillColor)
-                        .frame(width: tabW, height: trackGeo.size.height)
-                        .scaleEffect(
-                            x: physics.restPillScale.width,
-                            y: physics.restPillScale.height,
-                            anchor: .center
+            // 4 Crisp Navigation Items (Exact custom vector icons ported from liquid-nav)
+            HStack(spacing: 0) {
+                ForEach(Array(tabs.enumerated()), id: \.element.id) { idx, tab in
+                    let isHighlighted = (physics.hoveredIndex ?? physics.activeIndex) == idx
+                    let isLensHover = physics.hoveredIndex == idx
+                    let fgColor = isHighlighted ? activeColor : inactiveColor
+
+                    VStack(spacing: 2.5) {
+                        AuroraTabIcon(
+                            tab: tab,
+                            isActive: isHighlighted,
+                            tint: fgColor
                         )
-                        .offset(x: physics.pos)
-                        .opacity(physics.restPillOpacity)
-                        .allowsHitTesting(false)
 
-                    // 4 Crisp Navigation Items (Exact custom vector icons ported from liquid-nav)
-                    HStack(spacing: 0) {
-                        ForEach(Array(tabs.enumerated()), id: \.element.id) { idx, tab in
-                            let isHighlighted = (physics.hoveredIndex ?? physics.activeIndex) == idx
-                            let isLensHover = physics.hoveredIndex == idx
-                            let fgColor = isHighlighted ? activeColor : inactiveColor
-
-                            VStack(spacing: 2.5) {
-                                AuroraTabIcon(
-                                    tab: tab,
-                                    isActive: isHighlighted,
-                                    tint: fgColor
-                                )
-
-                                Text(glassConfig.label(for: idx))
-                                    .font(.system(size: 10.75, weight: isHighlighted ? .semibold : .medium))
-                                    .tracking(-0.1)
-                                    .foregroundStyle(fgColor)
-                                    .lineLimit(1)
-                            }
-                            .scaleEffect(isLensHover ? 1.06 : 1.0)
-                            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isLensHover)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                            .accessibilityElement(children: .combine)
-                            .accessibilityLabel(glassConfig.label(for: idx))
-                            .accessibilityAddTraits(isHighlighted ? [.isButton, .isSelected] : [.isButton])
-                        }
+                        Text(glassConfig.label(for: idx))
+                            .font(.system(size: 10.75, weight: isHighlighted ? .semibold : .medium))
+                            .tracking(-0.1)
+                            .foregroundStyle(fgColor)
+                            .lineLimit(1)
                     }
+                    .scaleEffect(isLensHover ? 1.06 : 1.0)
+                    .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isLensHover)
+                    .frame(width: tabW, height: LiquidLoupePhysics.trackHeight)
                 }
-                .contentShape(Capsule())
-                .gesture(
-                    DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                        .onChanged { value in
-                            physics.handleDragChanged(localX: value.location.x) { hoveredIdx in
-                                Haptics.selection()
-                                if tabs.indices.contains(hoveredIdx) && selectedTab != tabs[hoveredIdx] {
-                                    selectedTab = tabs[hoveredIdx]
-                                }
-                            }
-                        }
-                        .onEnded { value in
-                            physics.handleDragEnded(localX: value.location.x) { targetIdx in
-                                if tabs.indices.contains(targetIdx) {
-                                    if selectedTab != tabs[targetIdx] {
-                                        Haptics.selection()
-                                        selectedTab = tabs[targetIdx]
-                                    } else {
-                                        Haptics.light()
-                                    }
-                                }
-                            }
-                        }
-                )
-                .background(
-                    Color.clear.preference(key: NavTrackWidthKey.self, value: trackGeo.size.width)
-                )
             }
-            .frame(height: 56)
-            .padding(.horizontal, LiquidLoupePhysics.barHorizontalInset)
         }
+        .frame(width: trackW, height: LiquidLoupePhysics.trackHeight)
+        .padding(.horizontal, LiquidLoupePhysics.barHorizontalInset)
+        .frame(width: dockWidth, height: LiquidLoupePhysics.barHeight)
     }
 }
 
-/// Exact CSS `.ios-bar-glass` surface: tintOpacity (`rgba(22,22,28,0.38)`), top-to-bottom glass depth,
-/// subtle inner shadow, and crisp 1px `152deg` diagonal Apple specular rim.
-struct LiquidBarGlassOverlay<S: InsettableShape>: View {
-    let shape: S
-    let tintOpacity: Double
-    let overLight: Bool
-
-    var body: some View {
-        let baseTint: Color = overLight
-            ? Color(red: 246.0 / 255.0, green: 248.0 / 255.0, blue: 252.0 / 255.0).opacity(tintOpacity)
-            : Color(red: 22.0 / 255.0, green: 22.0 / 255.0, blue: 28.0 / 255.0).opacity(tintOpacity)
-
-        ZStack {
-            shape.fill(baseTint)
-
-            // `.ios-bar-glass::before` subtle top-to-bottom depth
-            shape.fill(
-                LinearGradient(
-                    stops: overLight
-                        ? [
-                            .init(color: Color.white.opacity(0.24), location: 0.0),
-                            .init(color: Color.white.opacity(0.04), location: 0.40),
-                            .init(color: Color.black.opacity(0.04), location: 0.85),
-                            .init(color: Color.white.opacity(0.12), location: 1.0)
-                        ]
-                        : [
-                            .init(color: Color.white.opacity(0.08), location: 0.0),
-                            .init(color: Color.white.opacity(0.01), location: 0.35),
-                            .init(color: Color.black.opacity(0.08), location: 0.78),
-                            .init(color: Color.white.opacity(0.04), location: 1.0)
-                        ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-
-            // `.ios-bar-glass::after` crisp 1px 152deg diagonal Apple specular rim
-            shape.strokeBorder(
-                LinearGradient(
-                    stops: overLight
-                        ? [
-                            .init(color: Color.white.opacity(0.96), location: 0.0),
-                            .init(color: Color.white.opacity(0.40), location: 0.22),
-                            .init(color: Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.18), location: 0.46),
-                            .init(color: Color.white.opacity(0.25), location: 0.68),
-                            .init(color: Color.white.opacity(0.92), location: 1.0)
-                        ]
-                        : [
-                            .init(color: Color.white.opacity(0.56), location: 0.0),
-                            .init(color: Color.white.opacity(0.28), location: 0.26),
-                            .init(color: Color.white.opacity(0.22), location: 0.50),
-                            .init(color: Color.white.opacity(0.28), location: 0.74),
-                            .init(color: Color.white.opacity(0.52), location: 1.0)
-                        ],
-                    startPoint: UnitPoint(x: 0.26, y: 0.0),
-                    endPoint: UnitPoint(x: 0.74, y: 1.0)
-                ),
-                lineWidth: 1.0
-            )
-        }
-    }
-}
-
-struct GlassMiniPlayerBar: View {
-    let track: Track
-    let onTapExpand: () -> Void
+/// Transparent Interactive Hit Overlay sitting directly above `MetalLiquidDockView`:
+/// - Leaves all space outside the Mini-Player and Navbar pills 100% open for scrolling `NavigationStack`.
+/// - Handles native Mini-Player tap-to-expand, horizontal track swipe, Heart, Play/Pause, Next,
+///   and 120Hz continuous 4-tab `DragGesture` + full VoiceOver accessibility.
+struct LiquidDockHitOverlay: View {
+    @Binding var selectedTab: AppTab
+    @Binding var miniSwipeOffsetX: CGFloat
+    let physics: LiquidLoupePhysics
+    let bridge: BackdropCaptureBridge
+    let containerWidth: CGFloat
+    let safeAreaBottom: CGFloat
+    let onExpandPlayer: () -> Void
 
     @Environment(AudioPlayerEngine.self) private var player
     @Environment(LiquidGlassConfig.self) private var glassConfig
-    @State private var swipeOffsetX: CGFloat = 0
+    @GestureState private var isNavGestureActive = false
 
-    private var progress: Double {
-        guard player.duration > 0 else { return 0 }
-        return min(max(player.currentTime / player.duration, 0), 1)
-    }
+    private let tabs = AppTab.allCases
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-        let primaryFG: Color = glassConfig.overLight
-            ? Color(red: 11.0 / 255.0, green: 13.0 / 255.0, blue: 20.0 / 255.0)
-            : .white
-        let secondaryFG: Color = glassConfig.overLight
-            ? Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.65)
-            : AuralysTheme.textSecondary
+        let dockW = LiquidLoupePhysics.dockWidth(forContainerWidth: containerWidth)
+        let trackW = max(40, dockW - LiquidLoupePhysics.barHorizontalInset * 2)
+        let bottomM = LiquidLoupePhysics.bottomMargin(safeAreaBottom: safeAreaBottom)
 
-        VStack(spacing: 0) {
-            HStack(spacing: 11) {
-                CachedArtworkView(url: track.thumbnailURL, cornerRadius: 10, maxPixelSize: 160)
-                    .frame(width: 44, height: 44)
+        VStack(spacing: LiquidLoupePhysics.dockGap) {
+            if let track = player.currentTrack {
+                miniPlayerHitTarget(track: track, width: dockW)
+            }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    MarqueeText(
-                        text: track.title,
-                        font: .subheadline.weight(.semibold),
-                        color: primaryFG
-                    )
+            navbarHitTarget(dockWidth: dockW, trackWidth: trackW)
+        }
+        .padding(.bottom, bottomM)
+        .onAppear {
+            physics.updateTrackWidth(trackW)
+        }
+        .onChange(of: trackW) { _, newWidth in
+            physics.updateTrackWidth(newWidth)
+        }
+    }
 
-                    Text(track.artist)
-                        .font(.caption)
-                        .foregroundStyle(secondaryFG)
-                        .lineLimit(1)
+    private func miniPlayerHitTarget(track: Track, width: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            // Left & center body: tap to expand, swipe horizontally to skip, swipe up to expand
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    Haptics.light()
+                    onExpandPlayer()
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                // Heart (Like Synced) + Solid White Play Circle + Next (Exact Match to Reference SS #1)
-                HStack(spacing: 6) {
-                    Button {
-                        Haptics.light()
-                        Task { await player.toggleLike(for: track) }
-                    } label: {
-                        Image(systemName: player.isLiked(track.id) ? "heart.fill" : "heart")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(player.isLiked(track.id) ? AuralysTheme.accentRose : primaryFG.opacity(0.92))
-                            .frame(width: 36, height: 40)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(player.isLiked(track.id) ? "Batal suka" : "Sukai lagu")
-
-                    Button {
-                        Haptics.medium()
-                        player.togglePlayPause()
-                    } label: {
-                        ZStack {
-                            Circle()
-                                .fill(glassConfig.overLight ? Color.black : Color.white)
-                                .frame(width: 38, height: 38)
-
-                            if player.isBuffering {
-                                ProgressView()
-                                    .tint(glassConfig.overLight ? .white : .black)
-                                    .scaleEffect(0.75)
-                            } else {
-                                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 16, weight: .bold))
-                                    .foregroundStyle(glassConfig.overLight ? .white : .black)
-                                    .offset(x: player.isPlaying ? 0 : 1)
+                .gesture(
+                    DragGesture(minimumDistance: 20)
+                        .onChanged { value in
+                            if abs(value.translation.width) > abs(value.translation.height) {
+                                miniSwipeOffsetX = value.translation.width
+                                bridge.miniSwipeOffsetX = value.translation.width
                             }
                         }
-                        .frame(width: 42, height: 42)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(player.isPlaying ? "Jeda" : "Putar")
-
-                    Button {
-                        Haptics.light()
-                        player.skipNext()
-                    } label: {
-                        Image(systemName: "forward.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(primaryFG)
-                            .frame(width: 34, height: 40)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Lagu berikutnya")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
-
-            // Ultra-thin luminous progress line
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(primaryFG.opacity(0.14))
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [primaryFG, AuralysTheme.accentCyan],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: max(4, geo.size.width * progress))
-                }
-            }
-            .frame(height: 2)
-            .padding(.horizontal, 18)
-            .padding(.bottom, 4)
-        }
-        .frame(height: 62)
-        .background {
-            ZStack {
-                HardwareGlassBackdrop(blurRadius: glassConfig.barBlur, overLight: glassConfig.overLight)
-                    .clipShape(shape)
-                LiquidBarGlassOverlay(
-                    shape: shape,
-                    tintOpacity: glassConfig.tintOpacity / 100.0,
-                    overLight: glassConfig.overLight
+                        .onEnded { value in
+                            if value.translation.height < -28 {
+                                Haptics.light()
+                                onExpandPlayer()
+                            } else if value.translation.width < -52 {
+                                Haptics.light()
+                                player.skipNext()
+                            } else if value.translation.width > 52 {
+                                Haptics.light()
+                                player.skipPrevious()
+                            }
+                            bridge.miniSwipeOffsetX = 0
+                            miniSwipeOffsetX = 0
+                        }
                 )
+                .accessibilityElement()
+                .accessibilityLabel("\(track.title) oleh \(track.artist)")
+                .accessibilityHint("Ketuk untuk membuka pemutar penuh")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction {
+                    Haptics.light()
+                    onExpandPlayer()
+                }
+
+            // Trailing action buttons aligned 1:1 over the Metal-rendered icons
+            HStack(spacing: 5) {
+                Button {
+                    Haptics.light()
+                    Task { await player.toggleLike(for: track) }
+                } label: {
+                    Color.clear.frame(width: 34, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(player.isLiked(track.id) ? "Batal suka" : "Sukai lagu")
+
+                Button {
+                    Haptics.medium()
+                    player.togglePlayPause()
+                } label: {
+                    Color.clear.frame(width: 40, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(player.isPlaying ? "Jeda" : "Putar")
+
+                Button {
+                    Haptics.light()
+                    player.skipNext()
+                } label: {
+                    Color.clear.frame(width: 32, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Lagu berikutnya")
+            }
+            .padding(.trailing, 11)
+        }
+        .frame(width: width, height: LiquidLoupePhysics.miniHeight)
+        .clipShape(Capsule())
+    }
+
+    private func navbarHitTarget(dockWidth: CGFloat, trackWidth: CGFloat) -> some View {
+        let tabW = max(1, trackWidth / CGFloat(tabs.count))
+
+        return HStack(spacing: 0) {
+            ForEach(Array(tabs.enumerated()), id: \.element.id) { idx, _ in
+                let isHighlighted = (physics.hoveredIndex ?? physics.activeIndex) == idx
+                Color.clear
+                    .frame(width: tabW, height: LiquidLoupePhysics.trackHeight)
+                    .contentShape(Rectangle())
+                    .accessibilityElement()
+                    .accessibilityLabel(glassConfig.label(for: idx))
+                    .accessibilityAddTraits(isHighlighted ? [.isButton, .isSelected] : [.isButton])
+                    .accessibilityAction {
+                        if tabs.indices.contains(idx) {
+                            Haptics.selection()
+                            selectedTab = tabs[idx]
+                        }
+                    }
             }
         }
-        .shadow(
-            color: Color.black.opacity(glassConfig.overLight ? 0.14 : 0.44),
-            radius: 20,
-            x: 0,
-            y: 10
-        )
-        .shadow(
-            color: Color.black.opacity(glassConfig.overLight ? 0.08 : 0.24),
-            radius: 6,
-            x: 0,
-            y: 3
-        )
-        .offset(x: swipeOffsetX * 0.3)
-        .contentShape(shape)
-        .onTapGesture {
-            Haptics.light()
-            onTapExpand()
-        }
+        .frame(width: trackWidth, height: LiquidLoupePhysics.trackHeight)
+        .contentShape(Capsule())
         .gesture(
-            DragGesture(minimumDistance: 20)
+            DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                .updating($isNavGestureActive) { _, state, _ in
+                    state = true
+                }
                 .onChanged { value in
-                    if abs(value.translation.width) > abs(value.translation.height) {
-                        swipeOffsetX = value.translation.width
+                    physics.handleDragChanged(localX: value.location.x) { hoveredIdx in
+                        Haptics.selection()
+                        if tabs.indices.contains(hoveredIdx) && selectedTab != tabs[hoveredIdx] {
+                            selectedTab = tabs[hoveredIdx]
+                        }
                     }
                 }
                 .onEnded { value in
-                    if value.translation.height < -28 {
-                        Haptics.light()
-                        onTapExpand()
-                    } else if value.translation.width < -52 {
-                        Haptics.light()
-                        player.skipNext()
-                    } else if value.translation.width > 52 {
-                        Haptics.light()
-                        player.skipPrevious()
-                    }
-                    withAnimation(AuralysTheme.navLensSpring) {
-                        swipeOffsetX = 0
+                    physics.handleDragEnded(localX: value.location.x) { targetIdx in
+                        if tabs.indices.contains(targetIdx) {
+                            if selectedTab != tabs[targetIdx] {
+                                Haptics.selection()
+                                selectedTab = tabs[targetIdx]
+                            } else {
+                                Haptics.light()
+                            }
+                        }
                     }
                 }
         )
+        .onChange(of: isNavGestureActive) { _, active in
+            if !active {
+                physics.cancelActiveTouch()
+            }
+        }
+        .padding(.horizontal, LiquidLoupePhysics.barHorizontalInset)
+        .frame(width: dockWidth, height: LiquidLoupePhysics.barHeight)
     }
 }

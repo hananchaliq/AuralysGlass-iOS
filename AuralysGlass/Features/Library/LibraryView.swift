@@ -658,17 +658,19 @@ struct LibraryView: View {
         isLoading = true
         defer { isLoading = false }
 
-        async let fetchedPlaylists = try? YTMusicClient.shared.fetchLibraryPlaylists(session: session)
-        async let fetchedAlbums = try? YTMusicClient.shared.fetchLibraryAlbums(session: session)
-        async let fetchedLiked = try? YTMusicClient.shared.fetchLikedSongs(session: session)
-
-        let p = await fetchedPlaylists ?? []
-        let a = await fetchedAlbums ?? []
-        let l = await fetchedLiked ?? []
-
-        playlists = p
-        albums = a
-        likedSongs = l
-        player.registerLikedTrackIDs(l.map(\.id))
+        await player.syncYTMusicAccountData()
+        playlists = player.syncedPlaylists
+        albums = player.syncedAlbums
+        likedSongs = player.syncedLikedSongs
+        if playlists.isEmpty {
+            playlists = (try? await YTMusicClient.shared.fetchLibraryPlaylists(session: session)) ?? []
+        }
+        if albums.isEmpty {
+            albums = (try? await YTMusicClient.shared.fetchLibraryAlbums(session: session)) ?? []
+        }
+        if likedSongs.isEmpty {
+            likedSongs = (try? await YTMusicClient.shared.fetchLikedSongs(session: session)) ?? []
+            player.registerLikedTrackIDs(likedSongs.map(\.id))
+        }
     }
 }

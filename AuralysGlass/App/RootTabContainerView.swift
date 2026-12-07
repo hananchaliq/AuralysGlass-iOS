@@ -3,12 +3,16 @@ import SwiftUI
 struct RootTabContainerView: View {
     @Environment(AudioPlayerEngine.self) private var player
     @Environment(YTMusicAuthManager.self) private var authManager
+    @Environment(OfflineDownloadManager.self) private var downloadManager
+    @Environment(ListeningStatsManager.self) private var statsManager
     @Environment(LiquidGlassConfig.self) private var glassConfig
 
     @State private var selectedTab: AppTab
     @State private var navigationPath = NavigationPath()
     @State private var pendingMoodQuery = ""
     @State private var dockPhysics: LiquidLoupePhysics
+    @State private var captureBridge = BackdropCaptureBridge()
+    @State private var miniSwipeOffsetX: CGFloat = 0
 
     init() {
         let args = ProcessInfo.processInfo.arguments
@@ -28,54 +32,110 @@ struct RootTabContainerView: View {
         @Bindable var bindablePlayer = player
         @Bindable var bindableAuth = authManager
 
-        ZStack(alignment: .bottom) {
-            AuralysTheme.obsidianBase.ignoresSafeArea()
+        GeometryReader { rootGeo in
+            let safeBottom = rootGeo.safeAreaInsets.bottom
+            let stripHeight = LiquidLoupePhysics.stripHeight(safeAreaBottom: safeBottom)
+            let width = rootGeo.size.width
 
-            // Native iOS NavigationStack — completely OUTSIDE any .layerEffect (zero platform-view artifacts!)
-            NavigationStack(path: $navigationPath) {
-                tabContent
-                    .toolbar(.hidden, for: .navigationBar)
-                    .navigationDestination(for: AppRoute.self) { route in
-                        switch route {
-                        case .collection(let item):
-                            PlaylistDetailView(collection: item)
-                        case .localPlaylist(let playlist):
-                            LocalPlaylistDetailView(playlist: playlist)
-                        case .history:
-                            ListeningHistoryView()
-                        case .stats:
-                            StatsRecapView()
-                        case .audioFX:
-                            AudioFXControlView()
-                        case .settings:
-                            SettingsView(onOpenLiquidGlassSettings: {
-                                navigationPath.append(AppRoute.liquidGlassSettings)
-                            })
-                        case .liquidGlassSettings:
-                            LiquidGlassSettingsView()
+            ZStack(alignment: .bottom) {
+                // Layer 1 (Isolated Backdrop Source): Live scrollable NavigationStack & colorful album art
+                IsolatedCaptureHostView(bridge: captureBridge, role: .backdrop) {
+                    ZStack {
+                        AuralysTheme.obsidianBase.ignoresSafeArea()
+
+                        NavigationStack(path: $navigationPath) {
+                            tabContent
+                                .toolbar(.hidden, for: .navigationBar)
+                                .navigationDestination(for: AppRoute.self) { route in
+                                    switch route {
+                                    case .collection(let item):
+                                        PlaylistDetailView(collection: item)
+                                    case .localPlaylist(let playlist):
+                                        LocalPlaylistDetailView(playlist: playlist)
+                                    case .history:
+                                        ListeningHistoryView()
+                                    case .stats:
+                                        StatsRecapView()
+                                    case .audioFX:
+                                        AudioFXControlView()
+                                    case .settings:
+                                        SettingsView(onOpenLiquidGlassSettings: {
+                                            navigationPath.append(AppRoute.liquidGlassSettings)
+                                        })
+                                    case .liquidGlassSettings:
+                                        LiquidGlassSettingsView()
+                                    }
+                                }
                         }
+                        .tint(AuralysTheme.accentCyan)
                     }
-            }
-            .tint(AuralysTheme.accentCyan)
+                    .environment(player)
+                    .environment(authManager)
+                    .environment(downloadManager)
+                    .environment(statsManager)
+                    .environment(glassConfig)
+                    .preferredColorScheme(.dark)
+                }
+                .ignoresSafeArea()
 
-            // 3-Layer Optical Liquid Glass Bottom Dock (Hardware Blur + Pure-SwiftUI Metal Snell's Law Loupe)
-            FloatingLiquidGlassBottomDock(
-                selectedTab: $selectedTab,
-                physics: dockPhysics,
-                onExpandPlayer: {
-                    player.isPlayerExpanded = true
+                // Layers 2, 3, 4: Bottom Dock Strip pinned cleanly to physical screen bottom
+                ZStack(alignment: .bottom) {
+                    // Layer 2 (Isolated Foreground Source): Crisp Mini-Player controls, resting pill & 4 vector tabs
+                    IsolatedCaptureHostView(bridge: captureBridge, role: .foreground) {
+                        LiquidDockVisualLayer(
+                            physics: dockPhysics,
+                            safeAreaBottom: safeBottom,
+                            miniSwipeOffsetX: miniSwipeOffsetX
+                        )
+                        .environment(player)
+                        .environment(authManager)
+                        .environment(downloadManager)
+                        .environment(statsManager)
+                        .environment(glassConfig)
+                        .preferredColorScheme(.dark)
+                    }
+                    .frame(width: width, height: stripHeight)
+                    .allowsHitTesting(false)
+
+                    // Layer 3 (Real-Time 2-Pass Metal Live Backdrop Compositor)
+                    MetalLiquidDockView(
+                        bridge: captureBridge,
+                        physics: dockPhysics,
+                        glassConfig: glassConfig,
+                        hasMiniPlayer: player.currentTrack != nil,
+                        safeAreaBottom: safeBottom,
+                        isPlayerExpanded: player.isPlayerExpanded
+                    )
+                    .frame(width: width, height: stripHeight)
+                    .allowsHitTesting(false)
+
+                    // Layer 4 (Transparent Interactive Hit Overlay — zero blocking outside capsules)
+                    LiquidDockHitOverlay(
+                        selectedTab: $selectedTab,
+                        miniSwipeOffsetX: $miniSwipeOffsetX,
+                        physics: dockPhysics,
+                        bridge: captureBridge,
+                        containerWidth: width,
+                        safeAreaBottom: safeBottom,
+                        onExpandPlayer: {
+                            player.isPlayerExpanded = true
+                        }
+                    )
                 }
-            )
-            .onChange(of: selectedTab) { _, newTab in
-                if let idx = AppTab.allCases.firstIndex(of: newTab) {
-                    dockPhysics.syncExternalTabSelection(idx)
-                }
-                if !navigationPath.isEmpty {
-                    navigationPath = NavigationPath()
-                }
+                .frame(width: width, height: stripHeight, alignment: .bottom)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .ignoresSafeArea(edges: .bottom)
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
+        .onChange(of: selectedTab) { _, newTab in
+            if let idx = AppTab.allCases.firstIndex(of: newTab) {
+                dockPhysics.syncExternalTabSelection(idx)
+            }
+            if !navigationPath.isEmpty {
+                navigationPath = NavigationPath()
+            }
+        }
         .onAppear {
             let initialIdx = AppTab.allCases.firstIndex(of: selectedTab) ?? 0
             dockPhysics.bind(config: glassConfig, initialTabIndex: initialIdx)

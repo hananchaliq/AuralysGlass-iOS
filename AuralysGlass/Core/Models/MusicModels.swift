@@ -60,6 +60,7 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
     let browseId: String?
     let playlistId: String?
     let isExplicit: Bool
+    let playCountEstimate: Int64?
 
     init(
         id: String,
@@ -70,7 +71,8 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
         thumbnailURL: URL? = nil,
         browseId: String? = nil,
         playlistId: String? = nil,
-        isExplicit: Bool = false
+        isExplicit: Bool = false,
+        playCountEstimate: Int64? = nil
     ) {
         self.id = id
         self.title = title
@@ -81,6 +83,7 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
         self.browseId = browseId
         self.playlistId = playlistId
         self.isExplicit = isExplicit
+        self.playCountEstimate = playCountEstimate
     }
 
     var highResArtworkURL: URL? {
