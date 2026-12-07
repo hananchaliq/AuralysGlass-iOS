@@ -29,8 +29,8 @@ struct LiquidDockVisualLayer: View {
 
                 navbarVisual(dockWidth: dockW)
             }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
             .padding(.bottom, bottomM)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
         }
         .allowsHitTesting(false)
     }
@@ -178,6 +178,7 @@ struct LiquidDockVisualLayer: View {
         .frame(width: trackW, height: LiquidLoupePhysics.trackHeight)
         .padding(.horizontal, LiquidLoupePhysics.barHorizontalInset)
         .frame(width: dockWidth, height: LiquidLoupePhysics.barHeight)
+        .clipShape(Capsule())
     }
 }
 

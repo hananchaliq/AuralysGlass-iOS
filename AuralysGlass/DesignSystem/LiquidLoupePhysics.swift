@@ -40,8 +40,9 @@ final class LiquidLoupePhysics {
     static let stripHeadroomAboveMini: CGFloat = 34
 
     // Single source of truth for bottom strip geometry across Metal, Layer 2 Visuals & Hit Overlay
+    // Matches Reference Video & Approved Preview (`24pt` above physical bottom on Face ID iPhones, `16pt` on SE).
     static func bottomMargin(safeAreaBottom: CGFloat) -> CGFloat {
-        max(safeAreaBottom + 6, 14)
+        max(safeAreaBottom - 10, 16)
     }
 
     static func stripHeight(safeAreaBottom: CGFloat) -> CGFloat {
