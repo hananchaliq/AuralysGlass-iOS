@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-private struct PersistedStatsBlob: Codable {
+struct PersistedStatsBlob: Codable, Sendable {
     var history: [PlayHistoryEntry]
     var trackStats: [String: TrackPlayStat]
     var activeDayKeys: [String] // "yyyy-MM-dd"
