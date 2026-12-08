@@ -446,16 +446,61 @@ final class AuroraTests: XCTestCase {
     }
 
     func testViralAuvalysPosterTemplatesAndEvenVideoDimensions() {
-        XCTAssertEqual(PosterTemplate.allCases.count, 13)
+        XCTAssertEqual(PosterTemplate.allCases.count, 1)
         XCTAssertEqual(PosterTemplate.allCases.first, .depthCollage)
         for aspect in LyricStoryAspect.allCases {
             XCTAssertEqual(Int(aspect.renderSize.width) % 2, 0)
             XCTAssertEqual(Int(aspect.renderSize.height) % 2, 0)
         }
         let sampleTracks = (1...5).map { Track(id: "t\($0)", title: "Song \($0)", artist: "Artist \($0)") }
-        for n in 1...5 {
-            let cards = DepthCardItem.buildDefaults(tracks: Array(sampleTracks.prefix(n)), preset: .viralFloat)
-            XCTAssertEqual(cards.count, n)
+        for preset in DepthLayoutPreset.allCases {
+            for n in 1...5 {
+                let cards = DepthCardItem.buildDefaults(tracks: Array(sampleTracks.prefix(n)), preset: preset)
+                XCTAssertEqual(cards.count, n)
+                // Every card sits cleanly below the top-center Aurora watermark band!
+                XCTAssertTrue(cards.allSatisfy { $0.y >= 0.24 && $0.y <= 0.88 })
+            }
+        }
+
+        // Verify pure CoreGraphics + CoreImage 3D renderer produces valid even frames across all 3 aspects
+        for theme in PosterCardTheme.allCases {
+            let rgb = DepthPosterCoreRenderer.themeBaseRGB(theme: theme, artwork: nil)
+            XCTAssertGreaterThanOrEqual(rgb.r, 0.0)
+            XCTAssertLessThanOrEqual(rgb.r, 1.0)
+            XCTAssertGreaterThanOrEqual(rgb.g, 0.0)
+            XCTAssertLessThanOrEqual(rgb.g, 1.0)
+            XCTAssertGreaterThanOrEqual(rgb.b, 0.0)
+            XCTAssertLessThanOrEqual(rgb.b, 1.0)
+        }
+        let defaultCards = DepthCardItem.buildDefaults(tracks: Array(sampleTracks.prefix(3)), preset: .crownArc)
+        for aspect in LyricStoryAspect.allCases {
+            let input = DepthPosterCoreRenderer.RenderInput(
+                aspect: aspect,
+                customBG: nil,
+                subjectCutout: nil,
+                cards: defaultCards,
+                emojis: [PosterEmojiItem(id: "e1", emoji: "✨", x: 0.72, y: 0.30, scale: 1.0, rotation: 8, inFrontOfSubject: true)],
+                artworks: [:],
+                cardTheme: .auto,
+                bgBlur: 0,
+                liquidIntensity: 0.8,
+                glintIntensity: 0.9,
+                subjectDepthShadow: 0.7,
+                subjectPopOut: true,
+                showWatermark: true,
+                watermarkImage: nil,
+                cardIconImage: nil
+            )
+            let flat = DepthPosterCoreRenderer.prepareFlatCards(for: input)
+            XCTAssertEqual(flat.count, 3)
+            let frame = DepthPosterCoreRenderer.renderFrame(
+                input: input,
+                targetSize: CGSize(width: 270, height: aspect == .square1x1 ? 270 : (aspect == .feed4x5 ? 338 : 480)),
+                animPhase: 0.25,
+                preRenderedCards: flat
+            )
+            XCTAssertNotNil(frame)
+            XCTAssertEqual(frame?.width, 270)
         }
     }
 

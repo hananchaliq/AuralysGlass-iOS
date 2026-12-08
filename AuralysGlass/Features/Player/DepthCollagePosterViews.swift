@@ -5,12 +5,12 @@ enum DepthLayoutPreset: String, CaseIterable, Identifiable {
     case viralFloat = "Viral 3D"
     case diagonalCascade = "Diagonal"
     case crownArc = "Crown Arc"
-    case dualSide = "Sisi"
+    case dualSide = "Sisi Kiri-Kanan"
 
     var id: String { rawValue }
 }
 
-struct DepthCardItem: Identifiable, Equatable {
+struct DepthCardItem: Identifiable, Equatable, Sendable {
     let id: String
     let track: Track
     var x: Double // 0..1
@@ -22,6 +22,8 @@ struct DepthCardItem: Identifiable, Equatable {
     var progressRatio: Double
     var liked: Bool
 
+    /// Balanced 1–5 card layouts matching viral 3D depth posters while keeping generous TOP-CENTER breathing room
+    /// for the glossy transparent+fog Aurora app icon watermark!
     static func buildDefaults(tracks: [Track], preset: DepthLayoutPreset) -> [DepthCardItem] {
         let safe = Array(tracks.prefix(5))
         guard !safe.isEmpty else { return [] }
@@ -29,35 +31,35 @@ struct DepthCardItem: Identifiable, Equatable {
         switch preset {
         case .viralFloat:
             switch safe.count {
-            case 1: slots = [(0.50, 0.44, 1.12, 4, -10, -4)]
-            case 2: slots = [(0.24, 0.34, 0.98, 5, 16, -7.5), (0.77, 0.31, 0.98, 4, -16, 7)]
-            case 3: slots = [(0.22, 0.35, 0.96, 4, 16, -7), (0.78, 0.31, 0.98, 5, -16, 6.5), (0.21, 0.75, 0.92, -4, 14, -9.5)]
-            case 4: slots = [(0.22, 0.30, 0.92, 5, 16, -7.5), (0.78, 0.27, 0.92, 5, -16, 7), (0.21, 0.72, 0.90, -4, 15, -6.5), (0.79, 0.70, 0.90, -4, -15, 6.5)]
-            default: slots = [(0.50, 0.19, 0.78, 8, 0, 0), (0.20, 0.35, 0.86, 4, 18, -8.5), (0.80, 0.33, 0.86, 4, -18, 8), (0.20, 0.74, 0.86, -4, 16, -7), (0.80, 0.73, 0.86, -4, -16, 7)]
+            case 1: slots = [(0.50, 0.48, 1.12, 4, -10, -4)]
+            case 2: slots = [(0.24, 0.38, 0.98, 5, 16, -7.5), (0.76, 0.36, 0.98, 4, -16, 7)]
+            case 3: slots = [(0.23, 0.37, 0.94, 4, 16, -7), (0.77, 0.34, 0.96, 5, -16, 6.5), (0.24, 0.75, 0.92, -4, 14, -8.5)]
+            case 4: slots = [(0.23, 0.34, 0.90, 5, 16, -7.5), (0.77, 0.32, 0.90, 5, -16, 7), (0.22, 0.73, 0.88, -4, 15, -6.5), (0.78, 0.72, 0.88, -4, -15, 6.5)]
+            default: slots = [(0.50, 0.27, 0.78, 8, 0, 0), (0.20, 0.42, 0.84, 4, 18, -8.5), (0.80, 0.40, 0.84, 4, -18, 8), (0.21, 0.76, 0.84, -4, 16, -7), (0.79, 0.75, 0.84, -4, -16, 7)]
             }
         case .diagonalCascade:
             switch safe.count {
-            case 1: slots = [(0.50, 0.45, 1.10, 6, 12, -6)]
-            case 2: slots = [(0.27, 0.29, 0.96, 6, 15, -9), (0.74, 0.67, 0.96, -5, -15, 8)]
-            case 3: slots = [(0.23, 0.24, 0.90, 6, 16, -10), (0.76, 0.46, 0.92, 2, -16, 8), (0.24, 0.74, 0.90, -6, 15, -8)]
-            case 4: slots = [(0.22, 0.22, 0.86, 6, 17, -11), (0.76, 0.36, 0.88, 4, -17, 9), (0.24, 0.61, 0.88, -3, 16, -9), (0.78, 0.77, 0.86, -6, -16, 10)]
-            default: slots = [(0.21, 0.20, 0.80, 7, 17, -11), (0.77, 0.28, 0.82, 5, -17, 9), (0.21, 0.50, 0.82, 0, 16, -7), (0.79, 0.60, 0.82, -3, -16, 8), (0.25, 0.80, 0.80, -6, 15, -10)]
+            case 1: slots = [(0.50, 0.48, 1.10, 6, 12, -6)]
+            case 2: slots = [(0.27, 0.34, 0.96, 6, 15, -9), (0.73, 0.68, 0.96, -5, -15, 8)]
+            case 3: slots = [(0.24, 0.30, 0.90, 6, 16, -10), (0.76, 0.50, 0.92, 2, -16, 8), (0.25, 0.76, 0.90, -6, 15, -8)]
+            case 4: slots = [(0.23, 0.28, 0.86, 6, 17, -11), (0.76, 0.41, 0.86, 4, -17, 9), (0.24, 0.63, 0.86, -3, 16, -9), (0.77, 0.78, 0.85, -6, -16, 10)]
+            default: slots = [(0.22, 0.27, 0.78, 7, 17, -11), (0.77, 0.35, 0.80, 5, -17, 9), (0.22, 0.53, 0.80, 0, 16, -7), (0.78, 0.64, 0.80, -3, -16, 8), (0.26, 0.82, 0.78, -6, 15, -10)]
             }
         case .crownArc:
             switch safe.count {
-            case 1: slots = [(0.50, 0.32, 1.06, 8, 0, 0)]
-            case 2: slots = [(0.25, 0.29, 0.96, 6, 16, -11), (0.75, 0.29, 0.96, 6, -16, 11)]
-            case 3: slots = [(0.20, 0.34, 0.90, 5, 18, -13), (0.50, 0.21, 0.92, 8, 0, 0), (0.80, 0.34, 0.90, 5, -18, 13)]
-            case 4: slots = [(0.19, 0.42, 0.85, 4, 19, -15), (0.37, 0.22, 0.86, 7, 10, -6), (0.63, 0.22, 0.86, 7, -10, 6), (0.81, 0.42, 0.85, 4, -19, 15)]
-            default: slots = [(0.18, 0.48, 0.80, 3, 20, -16), (0.29, 0.25, 0.82, 6, 12, -9), (0.50, 0.18, 0.82, 8, 0, 0), (0.71, 0.25, 0.82, 6, -12, 9), (0.82, 0.48, 0.80, 3, -20, 16)]
+            case 1: slots = [(0.50, 0.36, 1.06, 8, 0, 0)]
+            case 2: slots = [(0.25, 0.36, 0.96, 6, 16, -11), (0.75, 0.36, 0.96, 6, -16, 11)]
+            case 3: slots = [(0.235, 0.63, 0.92, 4, 18, -11), (0.50, 0.35, 0.94, 7, 0, 0), (0.765, 0.64, 0.92, 4, -18, 11)]
+            case 4: slots = [(0.22, 0.52, 0.82, 4, 19, -14), (0.37, 0.31, 0.82, 7, 10, -6), (0.63, 0.31, 0.82, 7, -10, 6), (0.78, 0.52, 0.82, 4, -19, 14)]
+            default: slots = [(0.215, 0.57, 0.76, 3, 20, -15), (0.31, 0.34, 0.78, 6, 12, -9), (0.50, 0.28, 0.78, 8, 0, 0), (0.69, 0.34, 0.78, 6, -12, 9), (0.785, 0.57, 0.76, 3, -20, 15)]
             }
         case .dualSide:
             switch safe.count {
-            case 1: slots = [(0.74, 0.44, 1.05, 4, -16, 6)]
-            case 2: slots = [(0.21, 0.48, 0.98, 2, 18, -6), (0.79, 0.48, 0.98, 2, -18, 6)]
-            case 3: slots = [(0.20, 0.32, 0.92, 4, 18, -6), (0.20, 0.70, 0.90, -4, 17, -4), (0.80, 0.48, 0.96, 2, -18, 6)]
-            case 4: slots = [(0.20, 0.30, 0.88, 4, 18, -5), (0.20, 0.69, 0.88, -4, 17, -4), (0.80, 0.30, 0.88, 4, -18, 5), (0.80, 0.69, 0.88, -4, -17, 4)]
-            default: slots = [(0.19, 0.25, 0.80, 5, 18, -6), (0.19, 0.54, 0.80, 0, 18, -4), (0.19, 0.81, 0.78, -5, 17, -5), (0.81, 0.34, 0.86, 4, -18, 6), (0.81, 0.70, 0.86, -4, -18, 5)]
+            case 1: slots = [(0.73, 0.48, 1.04, 4, -16, 6)]
+            case 2: slots = [(0.22, 0.50, 0.98, 2, 18, -6), (0.78, 0.50, 0.98, 2, -18, 6)]
+            case 3: slots = [(0.21, 0.36, 0.90, 4, 18, -6), (0.21, 0.72, 0.90, -4, 17, -4), (0.79, 0.52, 0.94, 2, -18, 6)]
+            case 4: slots = [(0.21, 0.35, 0.86, 4, 18, -5), (0.21, 0.72, 0.86, -4, 17, -4), (0.79, 0.35, 0.86, 4, -18, 5), (0.79, 0.72, 0.86, -4, -17, 4)]
+            default: slots = [(0.20, 0.30, 0.78, 5, 18, -6), (0.20, 0.57, 0.78, 0, 18, -4), (0.20, 0.83, 0.76, -5, 17, -5), (0.80, 0.39, 0.84, 4, -18, 6), (0.80, 0.72, 0.84, -4, -18, 5)]
             }
         }
         return safe.enumerated().map { idx, t in
@@ -78,7 +80,7 @@ struct DepthCardItem: Identifiable, Equatable {
     }
 }
 
-struct PosterEmojiItem: Identifiable, Equatable {
+struct PosterEmojiItem: Identifiable, Equatable, Sendable {
     let id: String
     let emoji: String
     var x: Double
@@ -88,193 +90,289 @@ struct PosterEmojiItem: Identifiable, Equatable {
     var inFrontOfSubject: Bool
 }
 
-/// Crisp 4-point specular optical star glint placed on the top-left glass corner of each 3D floating card.
-struct FourPointStarGlintView: View {
+/// True Photographic Anamorphic Optical Lens Flare (razor-thin tapered straight light needles + airy circular mist core,
+/// composited via `.plusLighter` — ZERO chunky Gemini star diamond!).
+struct OpticalLensFlareView: View {
     let size: CGFloat
     let intensity: Double
 
     var body: some View {
         ZStack {
+            // Soft misty circular optical bloom
             Circle()
                 .fill(
                     RadialGradient(
-                        colors: [.white.opacity(0.92 * intensity), .white.opacity(0.32 * intensity), .clear],
+                        colors: [
+                            .white.opacity(0.96 * intensity),
+                            .white.opacity(0.42 * intensity),
+                            .white.opacity(0.12 * intensity),
+                            .clear
+                        ],
                         center: .center,
                         startRadius: 0,
-                        endRadius: size * 0.42
+                        endRadius: size * 0.24
                     )
                 )
-                .frame(width: size * 0.85, height: size * 0.85)
+                .frame(width: size * 0.48, height: size * 0.48)
 
-            ForEach([0.0, 90.0], id: \.self) { angle in
+            // Primary razor-thin long optical star-filter needle (+18°)
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: [.clear, .white.opacity(0.32 * intensity), .white.opacity(0.98 * intensity), .white.opacity(0.32 * intensity), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .frame(width: size * 1.12, height: max(1.1, size * 0.014))
+                .rotationEffect(.degrees(18))
+
+            // Secondary perpendicular razor-thin needle (-72°)
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: [.clear, .white.opacity(0.28 * intensity), .white.opacity(0.92 * intensity), .white.opacity(0.28 * intensity), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .frame(width: size * 0.88, height: max(1.0, size * 0.012))
+                .rotationEffect(.degrees(108))
+
+            // Whisper-faint diagonal micro-glint rays
+            ForEach([63.0, 153.0], id: \.self) { deg in
                 Capsule()
                     .fill(
                         LinearGradient(
-                            colors: [.clear, .white.opacity(0.95 * intensity), .clear],
+                            colors: [.clear, .white.opacity(0.38 * intensity), .clear],
                             startPoint: .leading,
                             endPoint: .trailing
                         )
                     )
-                    .frame(width: size, height: max(1.2, size * 0.055))
-                    .rotationEffect(.degrees(angle + 16))
-            }
-
-            ForEach([45.0, 135.0], id: \.self) { angle in
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [.clear, .white.opacity(0.55 * intensity), .clear],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: size * 0.56, height: max(0.9, size * 0.036))
-                    .rotationEffect(.degrees(angle + 16))
+                    .frame(width: size * 0.44, height: max(0.85, size * 0.009))
+                    .rotationEffect(.degrees(deg))
             }
         }
+        .frame(width: size, height: size)
         .allowsHitTesting(false)
     }
 }
 
-/// Viral Reference-Faithful Floating 3D Liquid Glass Music Player Card (1–5 cards per poster).
+/// Canonical 210×332 Translucent Frosted Apple Liquid Glass × Spotify Flagship Music Card
+/// Scaled cleanly via `.scaleEffect(cardWidth / 210.0)` with genuine `.ultraThinMaterial` frosted glass backdrop blur!
 struct DepthLiquidMusicCard: View {
     let card: DepthCardItem
     let artwork: UIImage?
-    let theme: PosterCardTheme
+    let baseRGB: (r: CGFloat, g: CGFloat, b: CGFloat)
     let liquidIntensity: Double
     let glintIntensity: Double
     let cardWidth: CGFloat
     let isSelected: Bool
+
+    private static let canonicalW: CGFloat = 210
+    private static let canonicalH: CGFloat = 332
+    private static let spotifyEmerald = Color(red: 0.118, green: 0.843, blue: 0.376)
 
     private var totalDur: Double { max(60, card.track.durationSeconds) }
     private var elapsed: Double { totalDur * card.progressRatio }
     private var remain: Double { max(0, totalDur - elapsed) }
 
     var body: some View {
-        let cardHeight = cardWidth * (664.0 / 420.0)
-        let pad = cardWidth * 0.076
-        let cornerR = cardWidth * 0.105
+        let scaleFactor = cardWidth / Self.canonicalW
+        let pad: CGFloat = 15
+        let cornerR: CGFloat = 22
+        let artSide: CGFloat = 176
+        let topAlpha = 0.24 + (1.0 - liquidIntensity) * 0.42
+        let botAlpha = 0.38 + (1.0 - liquidIntensity) * 0.36
 
         ZStack(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: cardWidth * 0.04) {
-                // Header: [Aurora Icon + Aurora] ... [•••]
-                HStack {
-                    HStack(spacing: 3) {
-                        AuroraTransparentWatermarkIcon(size: cardWidth * 0.068, monochrome: true)
-                        Text("Aurora")
-                            .font(.system(size: cardWidth * 0.045, weight: .bold, design: .default))
-                            .foregroundStyle(.white.opacity(0.92))
-                    }
+            VStack(alignment: .leading, spacing: 0) {
+                // Header: [Real Glossy Aurora Icon + Aurora] ... [LOSSLESS frosted pill]
+                HStack(spacing: 4) {
+                    Image("AuroraCardIcon")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 13, height: 13)
+                    Text("Aurora")
+                        .font(.system(size: 8.6, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.95))
                     Spacer()
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: cardWidth * 0.045, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.76))
+                    Text("LOSSLESS")
+                        .font(.system(size: 5.5, weight: .bold))
+                        .tracking(0.5)
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.16), in: Capsule())
                 }
+                .frame(height: 14)
 
-                // Rounded Square Cover Art
-                Group {
-                    if let artwork {
-                        Image(uiImage: artwork)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        Color.white.opacity(0.14)
-                            .overlay(
-                                Image(systemName: "music.note")
-                                    .font(.system(size: cardWidth * 0.14))
-                                    .foregroundStyle(.white.opacity(0.75))
-                            )
+                Spacer().frame(height: 5)
+
+                // Rounded Square Cover Art (176×176) centered with Hairline Glass Specular Ring
+                HStack {
+                    Spacer(minLength: 0)
+                    Group {
+                        if let artwork {
+                            Image(uiImage: artwork)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            Color.white.opacity(0.14)
+                                .overlay(
+                                    Image(systemName: "music.note")
+                                        .font(.system(size: 28))
+                                        .foregroundStyle(.white.opacity(0.74))
+                                )
+                        }
                     }
+                    .frame(width: artSide, height: artSide)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7)
+                    )
+                    .shadow(color: .black.opacity(0.32), radius: 8, y: 4)
+                    Spacer(minLength: 0)
                 }
-                .frame(width: cardWidth - pad * 2, height: cardWidth - pad * 2)
-                .clipShape(RoundedRectangle(cornerRadius: cardWidth * 0.062, style: .continuous))
-                .shadow(color: .black.opacity(0.32), radius: 6, y: 3)
 
-                // Title + Artist + Heart
-                HStack(alignment: .center, spacing: 4) {
-                    VStack(alignment: .leading, spacing: 1.5) {
+                Spacer().frame(height: 7)
+
+                // Spotify Track Header Row: Bold Title + Artist + Emerald Green Checkmark Pill
+                HStack(alignment: .center, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1.2) {
                         Text(card.track.title)
-                            .font(.system(size: cardWidth * 0.066, weight: .bold, design: .default))
+                            .font(.system(size: 12.2, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         Text(card.track.artist)
-                            .font(.system(size: cardWidth * 0.045, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.72))
+                            .font(.system(size: 8.6, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.80))
                             .lineLimit(1)
                     }
                     Spacer(minLength: 2)
-                    Image(systemName: card.liked ? "heart.fill" : "heart")
-                        .font(.system(size: cardWidth * 0.056, weight: .semibold))
-                        .foregroundStyle(card.liked ? AuralysTheme.accentRose : .white.opacity(0.88))
+                    Image(systemName: card.liked ? "checkmark.circle.fill" : "plus.circle")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(card.liked ? Self.spotifyEmerald : .white.opacity(0.86))
                 }
+                .frame(height: 26)
 
-                // Matte White Scrubber + Circular Dot + Timestamps
-                VStack(spacing: 2.5) {
-                    GeometryReader { geo in
-                        let fillW = max(5, geo.size.width * card.progressRatio)
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.26))
-                                .frame(height: max(2.2, cardWidth * 0.013))
-                            Capsule().fill(Color.white)
-                                .frame(width: fillW, height: max(2.2, cardWidth * 0.013))
-                            Circle().fill(Color.white)
-                                .frame(width: max(4.5, cardWidth * 0.030), height: max(4.5, cardWidth * 0.030))
-                                .offset(x: max(0, fillW - max(2.2, cardWidth * 0.015)))
-                        }
-                        .frame(maxHeight: .infinity)
+                Spacer().frame(height: 5)
+
+                // Spotify Precision Scrubber + Crisp Solid Pure-White Thumb + Tabular Timestamps
+                VStack(spacing: 3) {
+                    let barW = Self.canonicalW - pad * 2
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.28)).frame(height: 3.0)
+                        let fillW = max(6, barW * CGFloat(card.progressRatio))
+                        Capsule().fill(Color.white).frame(width: fillW, height: 3.0)
+                        Circle().fill(Color.white)
+                            .frame(width: 7.5, height: 7.5)
+                            .offset(x: max(0, fillW - 3.75))
                     }
-                    .frame(height: max(6, cardWidth * 0.034))
+                    .frame(width: barW, height: 8)
 
                     HStack {
                         Text(Self.fmt(elapsed))
                         Spacer()
                         Text("-\(Self.fmt(remain))")
                     }
-                    .font(.system(size: cardWidth * 0.033, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.68))
+                    .font(.system(size: 6.7, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.76))
                 }
+                .frame(height: 18)
 
-                // Transport Controls << || >>
-                HStack(spacing: cardWidth * 0.14) {
-                    Image(systemName: "backward.fill")
-                    Image(systemName: "pause.fill")
-                        .font(.system(size: cardWidth * 0.088, weight: .bold))
-                    Image(systemName: "forward.fill")
-                }
-                .font(.system(size: cardWidth * 0.064, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
+                Spacer().frame(height: 5)
 
-                // Tiny Bottom Volume Bar (signature detail!)
-                HStack(spacing: 4) {
-                    Image(systemName: "speaker.fill")
-                        .font(.system(size: cardWidth * 0.028))
-                        .foregroundStyle(.white.opacity(0.55))
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.22))
-                            .frame(height: max(1.6, cardWidth * 0.009))
-                        Capsule().fill(Color.white.opacity(0.74))
-                            .frame(width: (cardWidth - pad * 2 - 22) * 0.62, height: max(1.6, cardWidth * 0.009))
+                // Spotify Signature 5-Control Transport Bar (Shuffle + |◄ + White Circle Pause + ►| + Repeat)
+                HStack {
+                    VStack(spacing: 1.5) {
+                        Image(systemName: "shuffle")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Self.spotifyEmerald)
+                        Circle().fill(Self.spotifyEmerald).frame(width: 2.5, height: 2.5)
                     }
-                    Image(systemName: "speaker.wave.3.fill")
-                        .font(.system(size: cardWidth * 0.028))
-                        .foregroundStyle(.white.opacity(0.55))
+                    Spacer()
+                    Image(systemName: "backward.end.fill")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 28, height: 28)
+                        .overlay(
+                            Image(systemName: "pause.fill")
+                                .font(.system(size: 12, weight: .black))
+                                .foregroundStyle(Color(red: 0.08, green: 0.09, blue: 0.12))
+                        )
+                        .shadow(color: .black.opacity(0.24), radius: 5, y: 2)
+                    Spacer()
+                    Image(systemName: "forward.end.fill")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Image(systemName: "repeat")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.76))
                 }
+                .frame(height: 29)
+
+                Spacer().frame(height: 5)
+
+                // Clean Spotify Spatial Audio Footer Strip
+                HStack(spacing: 4) {
+                    Circle().fill(Self.spotifyEmerald).frame(width: 3.5, height: 3.5)
+                    Text("Aurora Spatial Audio")
+                        .font(.system(size: 6.3, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.74))
+                    Spacer()
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 7.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.70))
+                }
+                .frame(height: 9)
             }
             .padding(pad)
-            .frame(width: cardWidth, height: cardHeight, alignment: .top)
+            .frame(width: Self.canonicalW, height: Self.canonicalH, alignment: .top)
             .background {
                 ZStack {
+                    // Genuine translucent iOS frosted glass backdrop blur refracting the real sky/photo behind the card!
                     RoundedRectangle(cornerRadius: cornerR, style: .continuous)
-                        .fill(theme.fillColor.opacity(0.66 + (1.0 - liquidIntensity) * 0.24))
+                        .fill(.ultraThinMaterial)
+                        .opacity(0.55 + 0.45 * liquidIntensity)
+
+                    // Sheer luminous pastel cover-mist tint
                     RoundedRectangle(cornerRadius: cornerR, style: .continuous)
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    .white.opacity(0.32 * liquidIntensity),
-                                    .white.opacity(0.06 * liquidIntensity),
+                                    Color(red: baseRGB.r, green: baseRGB.g, blue: baseRGB.b).opacity(topAlpha),
+                                    Color(red: baseRGB.r * 0.62, green: baseRGB.g * 0.62, blue: baseRGB.b * 0.66).opacity(botAlpha)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+
+                    // Subtle bottom scrim for crisp Spotify button legibility over bright daylight clouds
+                    RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [.clear, .black.opacity(0.24)],
+                                startPoint: UnitPoint(x: 0.5, y: 0.56),
+                                endPoint: .bottom
+                            )
+                        )
+
+                    // Crystalline Apple Liquid Glass specular sheen sweep
+                    RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    .white.opacity(0.38 * liquidIntensity),
+                                    .white.opacity(0.12 * liquidIntensity),
                                     .clear,
-                                    .white.opacity(0.12 * liquidIntensity)
+                                    .white.opacity(0.14 * liquidIntensity)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -282,37 +380,46 @@ struct DepthLiquidMusicCard: View {
                         )
                 }
             }
+            // Thick Apple Liquid Glass dual-rim specular bevel (inner frosted halo + outer luminous edge)
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerR - 1.5, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.18 * liquidIntensity), lineWidth: 2.0)
+                    .padding(1.5)
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerR, style: .continuous)
                     .strokeBorder(
                         LinearGradient(
                             colors: [
-                                .white.opacity(0.55 + 0.35 * liquidIntensity),
-                                .white.opacity(0.22),
-                                .white.opacity(0.40)
+                                .white.opacity(0.68 + 0.24 * liquidIntensity),
+                                .white.opacity(0.30),
+                                .white.opacity(0.54)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: isSelected ? 2.0 : 1.15
+                        lineWidth: isSelected ? 2.2 : 1.4
                     )
             )
             .overlay(
                 Group {
                     if isSelected {
-                        RoundedRectangle(cornerRadius: cornerR + 2, style: .continuous)
-                            .stroke(AuralysTheme.accentCyan, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                        RoundedRectangle(cornerRadius: cornerR + 3, style: .continuous)
+                            .stroke(AuralysTheme.accentCyan, style: StrokeStyle(lineWidth: 1.8, dash: [6, 4]))
                     }
                 }
             )
-            .shadow(color: .black.opacity(0.44), radius: 14, y: 7)
+            .shadow(color: .black.opacity(0.34), radius: 16, y: 8)
 
-            // Signature 4-point specular corner glint right on top-left curve!
-            if glintIntensity > 0.02 {
-                FourPointStarGlintView(size: cardWidth * 0.30, intensity: glintIntensity)
-                    .offset(x: -cardWidth * 0.08, y: -cardWidth * 0.08)
+            // True Photographic Anamorphic Optical Lens Flare on Top-Left Glass Shoulder (ZERO Gemini diamond!)
+            if glintIntensity > 0.04 {
+                OpticalLensFlareView(size: 134, intensity: glintIntensity)
+                    .offset(x: -54, y: -54)
             }
         }
+        .frame(width: Self.canonicalW, height: Self.canonicalH)
+        .scaleEffect(scaleFactor)
+        .frame(width: cardWidth, height: cardWidth * (Self.canonicalH / Self.canonicalW))
     }
 
     private static func fmt(_ sec: Double) -> String {
@@ -321,7 +428,12 @@ struct DepthLiquidMusicCard: View {
     }
 }
 
-/// Complete Interactive 3D Depth Collage Poster Canvas (1-5 Draggable Cards + Emoji + Apple Vision Subject Pop-Out)
+/// Complete Interactive 3D Translucent Depth Collage Poster Canvas:
+/// - Genuine `.ultraThinMaterial` frosted translucent 3D Spotify Liquid Glass cards
+/// - Photographic anamorphic optical lens flare
+/// - Smooth Spatial 3D Live Photo Parallax (background zoom/drift + floating 3D cards + counter-parallax AI subject cutout!)
+/// - Grab-point-preserving relative DragGesture (zero teleporting!)
+/// - Real Glossy Transparent+Fog Aurora App Icon Watermark at TOP-CENTER
 struct DepthCollagePosterCanvas: View {
     let aspect: LyricStoryAspect
     let customBG: UIImage?
@@ -329,12 +441,14 @@ struct DepthCollagePosterCanvas: View {
     let cards: [DepthCardItem]
     let emojis: [PosterEmojiItem]
     let artworks: [String: UIImage]
+    let dominantColors: [String: (r: CGFloat, g: CGFloat, b: CGFloat)]
     let cardTheme: PosterCardTheme
     let bgBlur: Double
     let liquidIntensity: Double
     let glintIntensity: Double
     let subjectDepthShadow: Double
     let subjectPopOut: Bool
+    let showWatermark: Bool
     let animPhase: Double
     let selectedItemId: String?
     let interactive: Bool
@@ -342,41 +456,58 @@ struct DepthCollagePosterCanvas: View {
     let onDragCard: (String, Double, Double) -> Void
     let onDragEmoji: (String, Double, Double) -> Void
 
+    @State private var dragStartItemPos: (id: String, isEmoji: Bool, x: Double, y: Double)?
+
+    private func cardRGB(for trackId: String) -> (r: CGFloat, g: CGFloat, b: CGFloat) {
+        if cardTheme == .auto, let sampled = dominantColors[trackId] {
+            return sampled
+        }
+        return DepthPosterCoreRenderer.themeBaseRGB(theme: cardTheme, artwork: nil)
+    }
+
     var body: some View {
         GeometryReader { geo in
             let W = geo.size.width
             let H = geo.size.height
-            let baseCardW = aspect == .square1x1 ? W * 0.29 : (aspect == .feed4x5 ? W * 0.33 : W * 0.37)
+            let baseCardFrac: Double = aspect == .square1x1 ? 0.27 : (aspect == .feed4x5 ? 0.32 : 0.38)
+            let baseCardW = W * CGFloat(baseCardFrac)
             let phaseRad = animPhase * Double.pi * 2.0
             let clampedPhase = min(max(animPhase, 0.0), 1.0)
             let liveAmp: Double = sin(clampedPhase * Double.pi)
+            let parallaxWaveX = sin(phaseRad) * liveAmp
+            let parallaxWaveY = cos(phaseRad) * liveAmp
 
             ZStack {
-                // 1. Background Photo or Moody Atmospheric Sky
+                // 1. Background Photo with Spatial Live Photo Parallax Drift & Breathing Zoom
                 if let customBG {
                     Color.clear
                         .overlay {
                             Image(uiImage: customBG)
                                 .resizable()
                                 .scaledToFill()
+                                .scaleEffect(CGFloat(1.0 + 0.032 * liveAmp))
+                                .offset(
+                                    x: CGFloat(-3.5 * parallaxWaveX),
+                                    y: CGFloat(-2.2 * parallaxWaveY)
+                                )
                                 .blur(radius: CGFloat(bgBlur * 0.35))
                         }
                         .clipped()
                 } else {
                     LinearGradient(
                         colors: [
-                            Color(red: 0.30, green: 0.36, blue: 0.48),
-                            Color(red: 0.56, green: 0.62, blue: 0.72),
-                            Color(red: 0.18, green: 0.21, blue: 0.27)
+                            Color(red: 0.44, green: 0.54, blue: 0.72),
+                            Color(red: 0.58, green: 0.64, blue: 0.76),
+                            Color(red: 0.24, green: 0.29, blue: 0.39)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
                 }
 
-                // Subtle edge vignette
+                // Airy daylight vignette
                 LinearGradient(
-                    colors: [.black.opacity(0.16), .clear, .black.opacity(0.32)],
+                    colors: [.black.opacity(0.10), .clear, .black.opacity(0.24)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -384,50 +515,47 @@ struct DepthCollagePosterCanvas: View {
                 // 2. Behind-Subject Emoji Stickers
                 emojiLayer(inFront: false, W: W, H: H, phaseRad: phaseRad, liveAmp: liveAmp)
 
-                // 3. 1-5 Floating 3D Liquid Glass Music Cards
+                // 3. 1–5 Floating 3D Translucent Liquid Glass Spotify Music Cards
                 ForEach(Array(cards.enumerated()), id: \.element.id) { idx, card in
-                    let floatY = sin(phaseRad + Double(idx) * 1.45) * 4.5 * liveAmp
-                    let floatTiltY = cos(phaseRad + Double(idx) * 1.1) * 2.6 * liveAmp
-                    let floatTiltX = sin(phaseRad + Double(idx) * 0.9) * 1.8 * liveAmp
-                    let twinkle = liveAmp > 0 ? (0.78 + 0.22 * sin(phaseRad * 2.0 + Double(idx) * 1.9)) : 1.0
+                    let floatY = CGFloat(sin(phaseRad + Double(idx) * 1.45) * 4.5 * liveAmp)
+                    let floatX = CGFloat(1.6 * parallaxWaveX + cos(phaseRad + Double(idx) * 1.2) * 1.2 * liveAmp)
+                    let floatTiltY = cos(phaseRad + Double(idx) * 1.1) * 3.4 * liveAmp
+                    let floatTiltX = sin(phaseRad + Double(idx) * 0.9) * 2.2 * liveAmp
+                    let twinkle = liveAmp > 0.001 ? (0.82 + 0.18 * sin(phaseRad * 2.0 + Double(idx) * 1.9)) : 1.0
 
                     DepthLiquidMusicCard(
                         card: card,
                         artwork: artworks[card.track.id],
-                        theme: cardTheme,
+                        baseRGB: cardRGB(for: card.track.id),
                         liquidIntensity: liquidIntensity,
                         glintIntensity: glintIntensity * twinkle,
                         cardWidth: baseCardW * CGFloat(card.scale),
                         isSelected: interactive && selectedItemId == card.id
                     )
-                    .rotation3DEffect(.degrees(card.tiltX + floatTiltX), axis: (x: 1, y: 0, z: 0), perspective: 0.48)
-                    .rotation3DEffect(.degrees(card.tiltY + floatTiltY), axis: (x: 0, y: 1, z: 0), perspective: 0.48)
                     .rotationEffect(.degrees(card.rotateZ))
-                    .position(x: W * card.x, y: H * card.y + floatY)
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                guard interactive else { return }
-                                onSelect(card.id)
-                                let nx = min(max(0.06, Double(value.location.x / max(1, W))), 0.94)
-                                let ny = min(max(0.06, Double(value.location.y / max(1, H))), 0.94)
-                                onDragCard(card.id, nx, ny)
-                            }
-                    )
+                    .rotation3DEffect(.degrees(card.tiltY + floatTiltY), axis: (x: 0, y: 1, z: 0), perspective: 0.50)
+                    .rotation3DEffect(.degrees(card.tiltX + floatTiltX), axis: (x: 1, y: 0, z: 0), perspective: 0.50)
+                    .position(x: W * CGFloat(card.x) + floatX, y: H * CGFloat(card.y) + floatY)
+                    .allowsHitTesting(false)
                 }
 
-                // 4. Apple Vision Foreground Subject Cutout (Pops cleanly IN FRONT of the 3D cards!)
+                // 4. Refined Apple Vision Foreground Subject Cutout with Spatial Counter-Parallax!
                 if subjectPopOut, let subjectCutout {
                     Color.clear
                         .overlay {
                             Image(uiImage: subjectCutout)
                                 .resizable()
                                 .scaledToFill()
+                                .scaleEffect(CGFloat(1.0 + 0.024 * liveAmp))
+                                .offset(
+                                    x: CGFloat(4.8 * parallaxWaveX),
+                                    y: CGFloat(2.2 * parallaxWaveY)
+                                )
                         }
                         .clipped()
                         .shadow(
-                            color: .black.opacity(0.54 * subjectDepthShadow),
-                            radius: CGFloat(14 * subjectDepthShadow),
+                            color: .black.opacity(0.48 * subjectDepthShadow),
+                            radius: CGFloat(13 * subjectDepthShadow),
                             y: CGFloat(5 * subjectDepthShadow)
                         )
                         .allowsHitTesting(false)
@@ -435,22 +563,79 @@ struct DepthCollagePosterCanvas: View {
 
                 // 5. Front-of-Subject Emoji Stickers
                 emojiLayer(inFront: true, W: W, H: H, phaseRad: phaseRad, liveAmp: liveAmp)
+
+                // 6. Real Transparent+Fog Aurora App Icon Watermark at TOP-CENTER (clamped for all aspects!)
+                if showWatermark {
+                    let wmMaxW = W * 0.22
+                    let wmMaxH = H * 0.088
+                    let wmActualH = min(wmMaxW * (365.0 / 512.0), wmMaxH)
+                    let wmCenterY = max(wmActualH * 0.5 + H * 0.024, H * 0.068)
+                    Image("AuroraWatermark")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: wmMaxW, maxHeight: wmMaxH)
+                        .opacity(0.96)
+                        .position(x: W * 0.5, y: wmCenterY)
+                        .allowsHitTesting(false)
+                }
             }
+            .coordinateSpace(name: "depthCanvas")
             .contentShape(Rectangle())
-            .onTapGesture {
-                if interactive { onSelect(nil) }
+            .onChange(of: interactive) { _, isActive in
+                if !isActive { dragStartItemPos = nil }
             }
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("depthCanvas"))
+                    .onChanged { value in
+                        guard interactive else { return }
+
+                        if dragStartItemPos == nil {
+                            let sx = Double(value.startLocation.x / max(1, W))
+                            let sy = Double(value.startLocation.y / max(1, H))
+
+                            if let hitEm = emojis.reversed().first(where: { hypot($0.x - sx, $0.y - sy) < 0.11 }) {
+                                dragStartItemPos = (hitEm.id, true, hitEm.x, hitEm.y)
+                                onSelect(hitEm.id)
+                            } else if let hitCard = cards.reversed().first(where: {
+                                let cardWFrac = baseCardFrac * $0.scale
+                                let cardHFrac = cardWFrac * (664.0 / 420.0) * Double(W / max(1, H))
+                                return abs($0.x - sx) <= cardWFrac * 0.58 && abs($0.y - sy) <= cardHFrac * 0.58
+                            }) {
+                                dragStartItemPos = (hitCard.id, false, hitCard.x, hitCard.y)
+                                onSelect(hitCard.id)
+                            } else {
+                                onSelect(nil)
+                                return
+                            }
+                        }
+
+                        guard let start = dragStartItemPos else { return }
+                        guard hypot(value.translation.width, value.translation.height) > 2.0 else { return }
+                        let dx = Double(value.translation.width / max(1, W))
+                        let dy = Double(value.translation.height / max(1, H))
+                        let nx = min(max(0.06, start.x + dx), 0.94)
+                        let ny = min(max(0.08, start.y + dy), 0.94)
+                        if start.isEmoji {
+                            onDragEmoji(start.id, nx, ny)
+                        } else {
+                            onDragCard(start.id, nx, ny)
+                        }
+                    }
+                    .onEnded { _ in
+                        dragStartItemPos = nil
+                    }
+            )
         }
     }
 
     @ViewBuilder
     private func emojiLayer(inFront: Bool, W: CGFloat, H: CGFloat, phaseRad: Double, liveAmp: Double) -> some View {
         ForEach(emojis.filter { $0.inFrontOfSubject == inFront }) { em in
-            let bob = sin(phaseRad + em.x * 6.0) * 3.0 * liveAmp
+            let bob = CGFloat(sin(phaseRad + em.x * 6.0) * 3.0 * liveAmp)
             Text(em.emoji)
-                .font(.system(size: W * 0.095 * CGFloat(em.scale)))
+                .font(.system(size: W * 0.098 * CGFloat(em.scale)))
                 .rotationEffect(.degrees(em.rotation))
-                .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+                .shadow(color: .black.opacity(0.32), radius: 6, y: 3)
                 .padding(4)
                 .overlay(
                     Group {
@@ -460,17 +645,8 @@ struct DepthCollagePosterCanvas: View {
                         }
                     }
                 )
-                .position(x: W * em.x, y: H * em.y + bob)
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            guard interactive else { return }
-                            onSelect(em.id)
-                            let nx = min(max(0.05, Double(value.location.x / max(1, W))), 0.95)
-                            let ny = min(max(0.05, Double(value.location.y / max(1, H))), 0.95)
-                            onDragEmoji(em.id, nx, ny)
-                        }
-                )
+                .position(x: W * CGFloat(em.x), y: H * CGFloat(em.y) + bob)
+                .allowsHitTesting(false)
         }
     }
 }

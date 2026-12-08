@@ -39,37 +39,158 @@ enum PosterExportError: LocalizedError {
 enum PosterVideoExporter {
     private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
 
-    // MARK: - On-Device Apple Vision Foreground Subject Cutout (iOS 17+, 100% Free)
+    // MARK: - On-Device Apple Vision Foreground Subject Cutout (iOS 17+ 2-Stage Neural Pipeline)
+
+    /// Normalizes EXIF orientation to `.up`, `scale = 1.0`, and bounds max edge to `maxDimension`
+    /// so `customBG` and `subjectCutout` ALWAYS share pixel-exact dimensions & alignment.
+    static func normalizedPhoto(_ image: UIImage, maxDimension: CGFloat = 1920) -> UIImage {
+        guard let cg = normalizedCGImage(from: image, maxDimension: maxDimension) else { return image }
+        return UIImage(cgImage: cg, scale: 1.0, orientation: .up)
+    }
 
     static func extractForegroundSubject(from image: UIImage) async -> UIImage? {
-        // Downsample large 12–48MP PhotosPicker images to <= 1920px before Vision to prevent OOM
         guard let cgImage = normalizedCGImage(from: image, maxDimension: 1920) else { return nil }
 
         return await Task.detached(priority: .userInitiated) { () -> UIImage? in
             if Task.isCancelled { return nil }
-            let request = VNGenerateForegroundInstanceMaskRequest()
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+
+            // Stage 1: Apple Vision Salient Foreground Instance Mask using continuous scaled alpha matte
+            // + Cinema Edge Refinement (halo choke + silky feathering + smooth S-curve -> ZERO jagged/halo edges!)
+            let instanceReq = VNGenerateForegroundInstanceMaskRequest()
             do {
-                try handler.perform([request])
+                try handler.perform([instanceReq])
                 if Task.isCancelled { return nil }
-                guard let result = request.results?.first, !result.allInstances.isEmpty else {
-                    return nil
+                if let result = instanceReq.results?.first, !result.allInstances.isEmpty {
+                    let rawMaskBuffer = try result.generateScaledMaskForImage(
+                        forInstances: result.allInstances,
+                        from: handler
+                    )
+                    if let refinedCG = applyRefinedAlphaMatte(
+                        to: cgImage,
+                        rawMaskBuffer: rawMaskBuffer,
+                        chokeRadius: 0.75,
+                        featherSigma: 1.15
+                    ), hasMeaningfulForeground(in: refinedCG) {
+                        return UIImage(cgImage: refinedCG, scale: 1.0, orientation: .up)
+                    }
                 }
-                let maskedBuffer = try result.generateMaskedImage(
-                    ofInstances: result.allInstances,
-                    from: handler,
-                    croppedToInstancesExtent: false
-                )
-                let ciImage = CIImage(cvPixelBuffer: maskedBuffer)
-                guard let outCG = sharedCIContext.createCGImage(ciImage, from: ciImage.extent) else {
-                    return nil
+            } catch {
+                // Fall through cleanly to Stage 2 distant-person segmentation
+            }
+
+            if Task.isCancelled { return nil }
+
+            // Stage 2: Accurate Person Segmentation fallback (catches distant full-body subjects in wide landscapes!)
+            let personReq = VNGeneratePersonSegmentationRequest()
+            personReq.qualityLevel = .accurate
+            personReq.outputPixelFormat = kCVPixelFormatType_OneComponent8
+            do {
+                try handler.perform([personReq])
+                if Task.isCancelled { return nil }
+                guard let maskObs = personReq.results?.first else { return nil }
+                if let refinedCG = applyRefinedAlphaMatte(
+                    to: cgImage,
+                    rawMaskBuffer: maskObs.pixelBuffer,
+                    chokeRadius: 0.85,
+                    featherSigma: 1.25
+                ), hasMeaningfulForeground(in: refinedCG) {
+                    return UIImage(cgImage: refinedCG, scale: 1.0, orientation: .up)
                 }
-                // Consistently keep scale = 1.0 matching normalized pixel coordinates
-                return UIImage(cgImage: outCG, scale: 1.0, orientation: .up)
+                return nil
             } catch {
                 return nil
             }
         }.value
+    }
+
+    /// Cinema-grade CoreImage alpha matte refiner:
+    /// 1. Scales the Vision mask cleanly with Lanczos/bicubic interpolation to exact photo dimensions
+    /// 2. Applies subtle inward morphology choke (`CIMorphologyMinimum`) to strip background sky/water halo fringe
+    /// 3. Smooths micro-aliasing with `CIGaussianBlur` + gentle S-curve alpha contrast (`CIColorMatrix`)
+    /// 4. Composites via `CIBlendWithMask` over pure transparent alpha for razor-smooth hair, clothing & fingers!
+    private static func applyRefinedAlphaMatte(
+        to sourceCG: CGImage,
+        rawMaskBuffer: CVPixelBuffer,
+        chokeRadius: Double,
+        featherSigma: Double
+    ) -> CGImage? {
+        let origCI = CIImage(cgImage: sourceCG)
+        let rawMaskCI = CIImage(cvPixelBuffer: rawMaskBuffer)
+        let scaleX = origCI.extent.width / max(1, rawMaskCI.extent.width)
+        let scaleY = origCI.extent.height / max(1, rawMaskCI.extent.height)
+
+        var refinedMask = rawMaskCI
+            .samplingLinear()
+            .transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
+            .clampedToExtent()
+
+        // Gentle inward choke removes bright sky/cyan edge bleed on dark hair & clothing
+        if chokeRadius > 0.1, let choke = CIFilter(name: "CIMorphologyMinimum") {
+            choke.setValue(refinedMask, forKey: kCIInputImageKey)
+            choke.setValue(chokeRadius, forKey: kCIInputRadiusKey)
+            if let choked = choke.outputImage {
+                refinedMask = choked
+            }
+        }
+
+        // Silky sub-pixel edge feathering
+        refinedMask = refinedMask
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: featherSigma)
+            .cropped(to: origCI.extent)
+
+        // Smooth edge contrast curve (preserves semi-transparent anti-aliased edge while cleaning faint dust)
+        if let curve = CIFilter(name: "CIColorMatrix") {
+            curve.setValue(refinedMask, forKey: kCIInputImageKey)
+            curve.setValue(CIVector(x: 1.18, y: 0, z: 0, w: 0), forKey: "inputRVector")
+            curve.setValue(CIVector(x: 0, y: 1.18, z: 0, w: 0), forKey: "inputGVector")
+            curve.setValue(CIVector(x: 0, y: 0, z: 1.18, w: 0), forKey: "inputBVector")
+            curve.setValue(CIVector(x: 0, y: 0, z: 0, w: 1.0), forKey: "inputAVector")
+            curve.setValue(CIVector(x: -0.09, y: -0.09, z: -0.09, w: 0), forKey: "inputBiasVector")
+            if let curved = curve.outputImage?.cropped(to: origCI.extent) {
+                if let clamp = CIFilter(name: "CIColorClamp") {
+                    clamp.setValue(curved, forKey: kCIInputImageKey)
+                    clamp.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputMinComponents")
+                    clamp.setValue(CIVector(x: 1, y: 1, z: 1, w: 1), forKey: "inputMaxComponents")
+                    refinedMask = clamp.outputImage?.cropped(to: origCI.extent) ?? curved
+                } else {
+                    refinedMask = curved
+                }
+            }
+        }
+
+        let clearBG = CIImage(color: .clear).cropped(to: origCI.extent)
+        guard let blend = CIFilter(name: "CIBlendWithMask") else { return nil }
+        blend.setValue(origCI, forKey: kCIInputImageKey)
+        blend.setValue(clearBG, forKey: kCIInputBackgroundImageKey)
+        blend.setValue(refinedMask, forKey: kCIInputMaskImageKey)
+
+        guard let maskedCI = blend.outputImage?.cropped(to: origCI.extent) else { return nil }
+        return sharedCIContext.createCGImage(maskedCI, from: origCI.extent)
+    }
+
+    private static func hasMeaningfulForeground(in cgImage: CGImage) -> Bool {
+        let w = 24
+        let h = 24
+        var buf = [UInt8](repeating: 0, count: w * h * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &buf,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return true }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var opaque = 0
+        for i in stride(from: 3, to: buf.count, by: 4) {
+            if buf[i] > 40 { opaque += 1 }
+        }
+        let ratio = Double(opaque) / Double(w * h)
+        return ratio >= 0.012 && ratio <= 0.96
     }
 
     private static func normalizedCGImage(from image: UIImage, maxDimension: CGFloat? = nil) -> CGImage? {
@@ -479,17 +600,17 @@ enum PosterVideoExporter {
     // MARK: - Genuine Apple Live Photo Export (Paired JPEG + Timed-Metadata MOV via PHPhotoLibrary)
 
     static func saveGenuineLivePhotoToPhotos(
-        stillImage: UIImage,
+        stillCG: CGImage,
         frameCount: Int,
         fps: Int32 = 24,
-        renderFrame: @escaping @MainActor (Int) -> UIImage?,
+        renderFrameCG: @escaping @Sendable (Int) -> CGImage?,
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
             throw PosterExportError.photoLibraryDenied
         }
-        guard let stillCG = normalizedCGImage(from: stillImage), frameCount > 0 else {
+        guard frameCount > 0 else {
             throw PosterExportError.invalidPosterImage
         }
 
@@ -503,12 +624,11 @@ enum PosterVideoExporter {
             try? FileManager.default.removeItem(at: movURL)
         }
 
-        onProgress(0.12)
+        onProgress(0.10)
         try writeLivePhotoJPEG(cgImage: stillCG, assetIdentifier: assetIdentifier, to: jpgURL)
-        onProgress(0.22)
+        onProgress(0.20)
 
-        let firstImg = await renderFrame(0)
-        guard let firstCG = firstImg.flatMap({ normalizedCGImage(from: $0) }) else {
+        guard let firstCG = renderFrameCG(0) else {
             throw PosterExportError.invalidPosterImage
         }
 
@@ -522,11 +642,10 @@ enum PosterVideoExporter {
             to: movURL,
             nextFrame: { idx in
                 if idx == 0 { return firstCG }
-                let img = await renderFrame(idx)
-                return img.flatMap { normalizedCGImage(from: $0) }
+                return renderFrameCG(idx)
             }
         ) { frac in
-            onProgress(0.24 + frac * 0.66)
+            onProgress(0.22 + frac * 0.68)
         }
 
         onProgress(0.92)
@@ -542,8 +661,6 @@ enum PosterVideoExporter {
         onProgress(1.0)
     }
 
-    /// Exports an animated 3D Depth Collage frame sequence (cards floating behind cutout + twinkling glints)
-    /// rendered lazily one frame at a time to keep RAM footprint low, muxed with the real trimmed song audio clip (`.mp4`).
     static func exportAnimatedFramesWithMusic(
         frameCount: Int,
         fps: Int32 = 24,
@@ -552,12 +669,10 @@ enum PosterVideoExporter {
         localAudioURL: URL?,
         session: YTMusicSession?,
         quality: AudioQuality,
-        renderFrame: @escaping @MainActor (Int) -> UIImage?,
+        renderFrameCG: @escaping @Sendable (Int) -> CGImage?,
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
-        guard frameCount > 0 else { throw PosterExportError.invalidPosterImage }
-        let firstImg = await renderFrame(0)
-        guard let firstCG = firstImg.flatMap({ normalizedCGImage(from: $0) }) else {
+        guard frameCount > 0, let firstCG = renderFrameCG(0) else {
             throw PosterExportError.invalidPosterImage
         }
 
@@ -584,8 +699,7 @@ enum PosterVideoExporter {
                 to: silentURL,
                 nextFrame: { idx in
                     if idx == 0 { return firstCG }
-                    let img = await renderFrame(idx)
-                    return img.flatMap { normalizedCGImage(from: $0) }
+                    return renderFrameCG(idx)
                 }
             ) { frac in
                 onProgress(0.08 + frac * 0.64)
@@ -753,6 +867,10 @@ enum PosterVideoExporter {
             let drawRect = CGRect(x: 0, y: 0, width: width, height: height)
 
             for idx in 0..<frameCount {
+                if Task.isCancelled {
+                    writer.cancelWriting()
+                    throw CancellationError()
+                }
                 guard let frameCG = await nextFrame(idx) else { continue }
                 while !videoInput.isReadyForMoreMediaData {
                     if Task.isCancelled {

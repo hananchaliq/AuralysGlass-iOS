@@ -219,7 +219,7 @@ struct SettingsView: View {
                         HStack {
                             Text("Fitur Kreatif")
                             Spacer()
-                            Text("Depth 3D AI (1–5 Lagu + Live Photo) + 12 Poster")
+                            Text("Poster 3D AI (1–5 Lagu + Live Photo) • 12 Audio FX")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                     }
