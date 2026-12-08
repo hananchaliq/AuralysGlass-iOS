@@ -1157,9 +1157,10 @@ struct LyricStoryCardSheet: View {
                     DepthPosterCoreRenderer.prepareFlatCards(for: input)
                 }.value
                 guard !Task.isCancelled else { return }
-                guard let stillCG = await Task.detached(priority: .userInitiated) {
+                let stillCGOpt = await Task.detached(priority: .userInitiated) {
                     DepthPosterCoreRenderer.renderFrame(input: input, targetSize: fullSize, animPhase: 0, preRenderedCards: flatCards)
-                }.value else {
+                }.value
+                guard let stillCG = stillCGOpt else {
                     exportError = "Gagal merender foto utama Live Photo."
                     return
                 }
