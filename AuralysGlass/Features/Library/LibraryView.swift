@@ -194,7 +194,7 @@ struct LibraryView: View {
                     .frame(width: 54, height: 54)
                     .liquidGlass(.circle, interactive: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactileBounceButtonStyle(pressedScale: 0.90))
             .accessibilityLabel("Buat playlist baru")
             .padding(.trailing, 18)
             .padding(.bottom, player.currentTrack == nil ? 92 : 162)
@@ -230,7 +230,7 @@ struct LibraryView: View {
                     } label: {
                         smartPlaylistCard(smart)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TactileGlassPressStyle(pressedScale: 0.955, cornerRadius: 14))
                 }
 
                 ForEach(statsManager.localPlaylists) { pl in
@@ -240,7 +240,7 @@ struct LibraryView: View {
                     } label: {
                         smartPlaylistCard(pl)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TactileGlassPressStyle(pressedScale: 0.955, cornerRadius: 14))
                 }
 
                 ForEach(sortedRemotePlaylists) { pl in
@@ -250,7 +250,7 @@ struct LibraryView: View {
                     } label: {
                         CollectionCardView(item: pl, width: nil)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TactileGlassPressStyle(pressedScale: 0.955, cornerRadius: 14))
                 }
             }
             .padding(.horizontal, 16)

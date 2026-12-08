@@ -113,11 +113,20 @@ struct TrackRowView: View {
 
                     if isCurrent {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.black.opacity(0.45))
+                            .fill(Color.black.opacity(0.52))
                             .frame(width: 50, height: 50)
-                        Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(AuralysTheme.accentCyan)
+                        if player.isPlaying {
+                            LiveAudioVisualizerBars(
+                                isPlaying: true,
+                                tint: AuralysTheme.accentCyan,
+                                barWidth: 3.0,
+                                maxHeight: 16
+                            )
+                        } else {
+                            Image(systemName: "pause.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(AuralysTheme.accentCyan)
+                        }
                     }
                 }
 
@@ -228,7 +237,7 @@ struct TrackRowView: View {
             .padding(.vertical, 5)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileGlassPressStyle(pressedScale: 0.975, cornerRadius: 12))
     }
 }
 

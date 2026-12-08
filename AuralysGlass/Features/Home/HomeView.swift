@@ -85,7 +85,7 @@ struct HomeView: View {
                         listenedToday: statsManager.listenedToday
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileGlassPressStyle(pressedScale: 0.97, cornerRadius: 18))
                 .padding(.horizontal, 16)
 
                 // Horizontal Mood Chips Row (Exact Screenshot Layout)
@@ -106,7 +106,7 @@ struct HomeView: View {
                                         Capsule().strokeBorder(AuralysTheme.hairlineBorder, lineWidth: 0.7)
                                     )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(TactileGlassPressStyle(pressedScale: 0.93, isCapsule: true))
                         }
                     }
                     .padding(.horizontal, 16)
@@ -206,7 +206,7 @@ struct HomeView: View {
                             )
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileGlassPressStyle(pressedScale: 0.955, cornerRadius: 12))
             }
         }
     }
@@ -255,7 +255,7 @@ struct HomeView: View {
                             }
                             .frame(width: 154, alignment: .leading)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(TactileGlassPressStyle(pressedScale: 0.955, cornerRadius: 14))
                     }
                 }
                 .padding(.horizontal, 16)
@@ -327,7 +327,7 @@ struct HomeView: View {
                                 }
                                 .frame(width: 150, alignment: .leading)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(TactileGlassPressStyle(pressedScale: 0.955, cornerRadius: 14))
                         }
 
                         ForEach(shelf.collections) { col in
@@ -337,7 +337,7 @@ struct HomeView: View {
                             } label: {
                                 CollectionCardView(item: col, width: 150, showPlayBadge: false)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(TactileGlassPressStyle(pressedScale: 0.955, cornerRadius: 14))
                         }
                     }
                     .padding(.horizontal, 16)

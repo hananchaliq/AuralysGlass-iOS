@@ -6,34 +6,27 @@ import SwiftUI
 struct AmbientMeshBackground: View {
     let artworkURL: URL?
     var intensity: Double = 0.90
+    var isBreathing: Bool = false
 
     @State private var palette: AmbientPalette = .defaultAurora
+    private let isStaticPreview = ProcessInfo.processInfo.arguments.contains("--preview-demo")
 
     var body: some View {
         ZStack {
             AuralysTheme.obsidianBase
 
             if #available(iOS 18.0, *) {
-                MeshGradient(
-                    width: 3,
-                    height: 3,
-                    points: [
-                        [0.0, 0.0], [0.5, 0.0], [1.0, 0.0],
-                        [0.0, 0.48], [0.52, 0.44], [1.0, 0.50],
-                        [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]
-                    ],
-                    colors: [
-                        palette.primary.opacity(0.85 * intensity),
-                        palette.secondary.opacity(0.70 * intensity),
-                        AuralysTheme.obsidianBase,
-                        palette.tertiary.opacity(0.75 * intensity),
-                        palette.primary.opacity(0.58 * intensity),
-                        palette.secondary.opacity(0.55 * intensity),
-                        AuralysTheme.obsidianBase,
-                        AuralysTheme.obsidianBase,
-                        AuralysTheme.obsidianBase
-                    ]
-                )
+                if isBreathing && !isStaticPreview {
+                    TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
+                        let t = context.date.timeIntervalSinceReferenceDate * 0.45
+                        let cx = Float(0.50 + 0.14 * sin(t))
+                        let cy = Float(0.42 + 0.09 * cos(t * 0.83))
+                        let rx = Float(0.50 + 0.08 * cos(t * 0.65))
+                        meshCanvas(center: SIMD2<Float>(cx, cy), topMidX: rx)
+                    }
+                } else {
+                    meshCanvas(center: SIMD2<Float>(0.52, 0.44), topMidX: 0.5)
+                }
             } else {
                 ZStack {
                     RadialGradient(
@@ -78,5 +71,29 @@ struct AmbientMeshBackground: View {
                 palette = nextPalette
             }
         }
+    }
+
+    @available(iOS 18.0, *)
+    private func meshCanvas(center: SIMD2<Float>, topMidX: Float) -> some View {
+        MeshGradient(
+            width: 3,
+            height: 3,
+            points: [
+                [0.0, 0.0], [topMidX, 0.0], [1.0, 0.0],
+                [0.0, 0.48], center, [1.0, 0.50],
+                [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]
+            ],
+            colors: [
+                palette.primary.opacity(0.85 * intensity),
+                palette.secondary.opacity(0.70 * intensity),
+                AuralysTheme.obsidianBase,
+                palette.tertiary.opacity(0.75 * intensity),
+                palette.primary.opacity(0.58 * intensity),
+                palette.secondary.opacity(0.55 * intensity),
+                AuralysTheme.obsidianBase,
+                AuralysTheme.obsidianBase,
+                AuralysTheme.obsidianBase
+            ]
+        )
     }
 }

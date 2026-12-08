@@ -13,8 +13,11 @@ enum SmartQueueCurator {
 
     private static let vibeKeywords: [String] = [
         "slowed", "sped up", "reverb", "super slowed", "ultra slowed",
-        "phonk", "remix", "mashup", "acoustic", "akustik", "lofi", "lo-fi",
-        "live", "indie", "galau", "chill", "nightcore", "synthwave"
+        "phonk", "brazilian", "funk", "remix", "mashup", "acoustic", "akustik",
+        "lofi", "lo-fi", "live", "indie", "galau", "chill", "nightcore", "synthwave",
+        "ballad", "sad", "senja", "rock", "metal", "jazz", "rnb", "r&b",
+        "hip hop", "rap", "trap", "edm", "house", "kpop", "jpop", "anime",
+        "ost", "dangdut", "koplo", "dj", "jedag", "piano", "orchestra", "instrumental"
     ]
 
     struct Context: Sendable {
@@ -232,6 +235,45 @@ enum SmartQueueCurator {
         return [seed] + orderedTail
     }
 
+    /// Spotify-style Smart Shuffle Interleaver for Playlists:
+    /// Keeps every shuffled playlist track intact and weaves vibe-matched recommendations
+    /// every `interval` songs, returning both the combined queue tail and the injected track IDs.
+    static func interleaveSmartRecommendations(
+        playlistTail: [Track],
+        recommendations: [Track],
+        every interval: Int = 2
+    ) -> (tracks: [Track], injectedIDs: Set<String>) {
+        let step = max(1, interval)
+        let existingIDs = Set(playlistTail.map(\.id))
+        let freshRecs = recommendations.filter { !existingIDs.contains($0.id) }
+        guard !freshRecs.isEmpty else {
+            return (playlistTail, [])
+        }
+        guard !playlistTail.isEmpty else {
+            return (freshRecs, Set(freshRecs.map(\.id)))
+        }
+
+        var combined: [Track] = []
+        var injected = Set<String>()
+        var recIndex = 0
+
+        for (idx, track) in playlistTail.enumerated() {
+            combined.append(track)
+            if (idx + 1) % step == 0, recIndex < freshRecs.count {
+                let rec = freshRecs[recIndex]
+                combined.append(rec)
+                injected.insert(rec.id)
+                recIndex += 1
+            }
+        }
+        // Handle 1-track tails (e.g., 2-song playlist) so Smart Shuffle still weaves at least 1 recommendation!
+        if recIndex == 0, let firstRec = freshRecs.first {
+            combined.append(firstRec)
+            injected.insert(firstRec.id)
+        }
+        return (combined, injected)
+    }
+
     // MARK: - Helpers
 
     private static func normalizedArtists(from raw: String) -> Set<String> {
@@ -253,6 +295,15 @@ enum SmartQueueCurator {
 
     private static func extractedVibeTags(from title: String) -> Set<String> {
         let lower = title.lowercased()
-        return Set(vibeKeywords.filter { lower.contains($0) })
+        let wordTokens = Set(
+            lower.components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { !$0.isEmpty }
+        )
+        return Set(vibeKeywords.filter { kw in
+            if kw.contains(" ") || kw.contains("-") || kw.contains("&") {
+                return lower.contains(kw)
+            }
+            return wordTokens.contains(kw)
+        })
     }
 }

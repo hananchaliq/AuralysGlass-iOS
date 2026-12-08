@@ -64,6 +64,15 @@ final class LiquidLoupePhysics {
     private(set) var activeIndex: Int = 0
     private(set) var isAnimating: Bool = false
 
+    // Interactive finger-touch liquid ripple & tactile press feedback (GPU + SwiftUI)
+    @ObservationIgnored private(set) var touchRippleCenter: CGPoint = .zero
+    @ObservationIgnored private(set) var touchRippleProgress: CGFloat = 0
+    @ObservationIgnored private(set) var touchRippleEnergy: CGFloat = 0
+    private(set) var isMiniPlayerPressed: Bool = false
+    private(set) var miniPressScale: CGFloat = 1.0
+    @ObservationIgnored private var miniPressScaleVel: CGFloat = 0
+    private(set) var tabTapBounceIndex: Int? = nil
+
     /// Launch-only fractional tab offset (e.g. `--preview-lens-offset 0.45`) for mid-glide CI verification.
     let previewTabOffset: CGFloat?
 
@@ -192,6 +201,42 @@ final class LiquidLoupePhysics {
 
     func refreshConfigChange() {
         wakeLoop()
+    }
+
+    /// Triggers an expanding GPU liquid caustic ripple from the exact finger contact point inside the dock strip.
+    func triggerTouchRipple(atStripPoint point: CGPoint, energy: CGFloat = 1.0) {
+        touchRippleCenter = point
+        touchRippleProgress = 0.01
+        touchRippleEnergy = max(0.2, min(1.0, energy))
+        wakeLoop()
+    }
+
+    func updateTouchRipplePosition(_ point: CGPoint) {
+        touchRippleCenter = point
+        touchRippleEnergy = max(touchRippleEnergy, 0.72)
+        if touchRippleProgress > 0.45 {
+            touchRippleProgress = 0.16
+        }
+        wakeLoop()
+    }
+
+    func setMiniPlayerPressed(_ pressed: Bool, stripPoint: CGPoint? = nil) {
+        isMiniPlayerPressed = pressed
+        if pressed, let stripPoint {
+            triggerTouchRipple(atStripPoint: stripPoint, energy: 0.92)
+        } else {
+            wakeLoop()
+        }
+    }
+
+    func triggerTabPop(_ index: Int) {
+        tabTapBounceIndex = index
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 190_000_000)
+            if self?.tabTapBounceIndex == index {
+                self?.tabTapBounceIndex = nil
+            }
+        }
     }
 
     // MARK: - Pointer / Touch Interaction (1:1 from liquid-nav)
@@ -362,12 +407,37 @@ final class LiquidLoupePhysics {
         squashVel = CGFloat(squashVelNext)
         squash += squashVel * CGFloat(dt)
 
+        // 4. Interactive Finger-Touch Liquid Ripple & Mini-Player Press Spring (0% CPU once settled!)
+        let isHoldingAny = isPointerDown || isMiniPlayerPressed
+        if touchRippleEnergy > 0.001 || isHoldingAny {
+            if isHoldingAny {
+                touchRippleProgress = min(0.65, touchRippleProgress + CGFloat(dt * 1.35))
+                touchRippleEnergy = max(0.38, touchRippleEnergy - CGFloat(dt * 0.65))
+            } else {
+                touchRippleProgress = min(1.0, touchRippleProgress + CGFloat(dt * 1.95))
+                touchRippleEnergy = max(0.0, touchRippleEnergy - CGFloat(dt * 3.1))
+                if touchRippleEnergy <= 0.002 || touchRippleProgress >= 1.0 {
+                    touchRippleEnergy = 0
+                    touchRippleProgress = 0
+                }
+            }
+        }
+
+        let miniTarget: CGFloat = isMiniPlayerPressed ? 0.972 : 1.0
+        let miniVelNext = (Double(miniPressScaleVel) + Double(miniTarget - miniPressScale) * 420.0 * dt) * exp(-26.0 * dt)
+        miniPressScaleVel = CGFloat(miniVelNext)
+        miniPressScale += miniPressScaleVel * CGFloat(dt)
+
         // Auto-pause loop once completely settled -> 0% idle CPU/battery
         let posSettled = distToTarget < 0.05 && speed < 0.4
         let morphSettled = abs(Double(morphTarget - morph)) < 0.002 && abs(Double(morphVel)) < 0.01
         let squashSettled = abs(Double(squash)) < 0.001 && abs(Double(squashVel)) < 0.01
+        let rippleSettled = touchRippleEnergy <= 0.001
+        let miniSettled = abs(Double(miniTarget - miniPressScale)) < 0.0008 && abs(Double(miniPressScaleVel)) < 0.005
 
-        if !isPointerDown && flightBoost <= 0 && posSettled && morphSettled && squashSettled {
+        if !isHoldingAny && flightBoost <= 0 && posSettled && morphSettled && squashSettled && rippleSettled && miniSettled {
+            miniPressScale = miniTarget
+            miniPressScaleVel = 0
             pos = posTarget
             posVel = 0
             morph = morphTarget

@@ -72,16 +72,19 @@ struct PlaylistDetailView: View {
 
                             Button {
                                 Haptics.medium()
-                                player.playShuffled(tracks: tracks)
+                                player.playShuffled(tracks: tracks, fromPlaylist: true, smart: true)
                             } label: {
-                                Label("Acak", systemImage: "shuffle")
+                                Label("Acak Pintar", systemImage: "sparkles")
                                     .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(AuralysTheme.accentMint)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 12)
-                                    .background(AuralysTheme.cardSurface, in: Capsule())
+                                    .background(AuralysTheme.accentMint.opacity(0.14), in: Capsule())
+                                    .overlay(
+                                        Capsule().strokeBorder(AuralysTheme.accentMint.opacity(0.32), lineWidth: 0.8)
+                                    )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(TactileGlassPressStyle(pressedScale: 0.95, isCapsule: true))
                             .disabled(tracks.isEmpty)
 
                             Button {

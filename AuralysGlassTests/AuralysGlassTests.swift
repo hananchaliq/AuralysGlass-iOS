@@ -419,9 +419,38 @@ final class AuroraTests: XCTestCase {
     }
 
     func testLiquidDockUniformsStructAlignment() {
-        XCTAssertEqual(MemoryLayout<LiquidDockUniforms>.size, 96)
-        XCTAssertEqual(MemoryLayout<LiquidDockUniforms>.stride, 96)
+        XCTAssertEqual(MemoryLayout<LiquidDockUniforms>.size, 112)
+        XCTAssertEqual(MemoryLayout<LiquidDockUniforms>.stride, 112)
         XCTAssertEqual(MemoryLayout<LiquidDockUniforms>.alignment, 16)
+    }
+
+    func testShuffleModeCycleAndSmartPlaylistInterleaving() {
+        XCTAssertEqual(ShuffleMode.off.next, .standard)
+        XCTAssertEqual(ShuffleMode.standard.next, .smart)
+        XCTAssertEqual(ShuffleMode.smart.next, .off)
+
+        let p1 = Track(id: "p1", title: "Lagu 1", artist: "Artis A")
+        let p2 = Track(id: "p2", title: "Lagu 2", artist: "Artis B")
+        let p3 = Track(id: "p3", title: "Lagu 3", artist: "Artis C")
+        let p4 = Track(id: "p4", title: "Lagu 4", artist: "Artis D")
+        let s1 = Track(id: "s1", title: "Smart Vibe 1", artist: "Artis E")
+        let s2 = Track(id: "s2", title: "Smart Vibe 2", artist: "Artis F")
+
+        let result = SmartQueueCurator.interleaveSmartRecommendations(
+            playlistTail: [p1, p2, p3, p4],
+            recommendations: [p2, s1, s2], // p2 is already in playlist -> must be deduplicated
+            every: 2
+        )
+        XCTAssertEqual(result.tracks.map(\.id), ["p1", "p2", "s1", "p3", "p4", "s2"])
+        XCTAssertEqual(result.injectedIDs, Set(["s1", "s2"]))
+    }
+
+    func testViralAuvalysPosterTemplatesAndEvenVideoDimensions() {
+        XCTAssertEqual(PosterTemplate.allCases.count, 8)
+        for aspect in LyricStoryAspect.allCases {
+            XCTAssertEqual(Int(aspect.renderSize.width) % 2, 0)
+            XCTAssertEqual(Int(aspect.renderSize.height) % 2, 0)
+        }
     }
 
     /// Live end-to-end verification on iOS Simulator: resolves Tulus - Teh Hijau (`5F28ye50-Kc`)

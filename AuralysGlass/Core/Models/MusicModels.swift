@@ -306,6 +306,43 @@ enum LyricsTranslationLanguage: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum ShuffleMode: Int, CaseIterable, Codable, Sendable {
+    case off = 0
+    case standard = 1
+    case smart = 2
+
+    var next: ShuffleMode {
+        switch self {
+        case .off: return .standard
+        case .standard: return .smart
+        case .smart: return .off
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .off: return "Acak Nonaktif"
+        case .standard: return "Acak Aktif"
+        case .smart: return "Acak Pintar ✨"
+        }
+    }
+
+    var toastSubtitle: String {
+        switch self {
+        case .off: return "Acak dimatikan • Urutan normal"
+        case .standard: return "Acak aktif • Mengacak antrean"
+        case .smart: return "Acak Pintar ✨ • Lagu senada & riwayat YT Music"
+        }
+    }
+}
+
+enum QueueSource: String, Sendable {
+    case home
+    case search
+    case playlist
+    case library
+}
+
 enum RepeatMode: Int, CaseIterable, Codable, Sendable {
     case off = 0
     case all = 1

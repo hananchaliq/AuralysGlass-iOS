@@ -12,8 +12,8 @@ settings:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1,2"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-    MARKETING_VERSION: "5.0.0"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "6.0.0"
+    CURRENT_PROJECT_VERSION: "6"
     ENABLE_USER_SCRIPT_SANDBOXING: "NO"
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -48,7 +48,7 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         ITSAppUsesNonExemptEncryption: false
-        NSPhotoLibraryAddUsageDescription: Aurora membutuhkan izin penyimpanan foto agar kamu dapat menyimpan Poster & Kartu Story Lirik ke galeri.
+        NSPhotoLibraryAddUsageDescription: Aurora membutuhkan izin penyimpanan foto agar kamu dapat menyimpan Poster HD & Video Musik ke galeri.
         NSLocalNetworkUsageDescription: Aurora membutuhkan akses jaringan lokal untuk fitur Dengar Bersama (Listen Together) secara real-time.
         NSBonjourServices:
           - _aurora-sync._tcp

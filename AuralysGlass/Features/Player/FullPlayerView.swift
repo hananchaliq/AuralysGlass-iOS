@@ -21,7 +21,15 @@ struct FullPlayerView: View {
     @State private var showStoryCardSheet = false
     @State private var showListenTogetherSheet = false
     @State private var isDraggingScrubber = false
+    @GestureState private var isScrubGestureActive = false
     @State private var dragProgress: Double = 0
+    @State private var artworkDragOffsetX: CGFloat = 0
+    @State private var heartBurstCounter: Int = 0
+    @Namespace private var centerModeNS
+
+    private var hasActiveModalSheet: Bool {
+        showQueueSheet || showAudioFXSheet || showStoryCardSheet || showListenTogetherSheet
+    }
 
     private var displayedTime: Double {
         isDraggingScrubber ? dragProgress * max(player.duration, 1) : player.currentTime
@@ -34,13 +42,37 @@ struct FullPlayerView: View {
 
     var body: some View {
         ZStack {
-            AmbientMeshBackground(artworkURL: player.currentTrack?.highResArtworkURL, intensity: 1.0)
+            AmbientMeshBackground(
+                artworkURL: player.currentTrack?.highResArtworkURL,
+                intensity: 1.0,
+                isBreathing: player.isPlaying && !hasActiveModalSheet
+            )
 
             if let track = player.currentTrack {
                 VStack(spacing: 0) {
                     topBar(track: track)
 
-                    if let notice = player.sponsorBlockNotice {
+                    if let toast = player.shuffleToastMessage {
+                        HStack(spacing: 6) {
+                            Image(systemName: player.shuffleMode == .smart ? "sparkles" : "shuffle")
+                                .font(.caption.weight(.bold))
+                            Text(toast)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(player.shuffleMode == .smart ? .black : .white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(
+                            player.shuffleMode == .smart
+                                ? AnyShapeStyle(LinearGradient(colors: [AuralysTheme.accentMint, AuralysTheme.accentCyan], startPoint: .leading, endPoint: .trailing))
+                                : AnyShapeStyle(AuralysTheme.cardSurfaceElevated),
+                            in: Capsule()
+                        )
+                        .shadow(color: (player.shuffleMode == .smart ? AuralysTheme.accentMint : .black).opacity(0.35), radius: 10)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .padding(.bottom, 6)
+                    } else if let notice = player.sponsorBlockNotice {
                         Label(notice, systemImage: "forward.end.alt.fill")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.black)
@@ -51,13 +83,13 @@ struct FullPlayerView: View {
                             .padding(.bottom, 6)
                     }
 
-                    // Auvalys 3-Mode Pill Switcher: Cover | Lirik Per-Kata | Chord Gitar
+                    // Auvalys 3-Mode Fluid Pill Switcher: Cover | Lirik Per-Kata | Chord Gitar
                     HStack(spacing: 4) {
                         ForEach(PlayerCenterMode.allCases) { mode in
                             let active = centerMode == mode
                             Button {
                                 Haptics.selection()
-                                withAnimation(AuralysTheme.glassSpring) {
+                                withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
                                     centerMode = mode
                                 }
                             } label: {
@@ -66,13 +98,19 @@ struct FullPlayerView: View {
                                     .foregroundStyle(active ? .black : .white.opacity(0.76))
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 6)
-                                    .background(active ? Color.white : Color.clear, in: Capsule())
+                                    .background {
+                                        if active {
+                                            Capsule()
+                                                .fill(Color.white)
+                                                .matchedGeometryEffect(id: "centerModePill", in: centerModeNS)
+                                        }
+                                    }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(TactileBounceButtonStyle(pressedScale: 0.93))
                         }
                     }
                     .padding(3)
-                    .liquidGlass(.capsule)
+                    .liquidGlass(.capsule, interactive: true)
                     .padding(.bottom, 6)
 
                     switch centerMode {
@@ -114,6 +152,7 @@ struct FullPlayerView: View {
         }
         .animation(AuralysTheme.glassSpring, value: centerMode)
         .animation(AuralysTheme.glassSpring, value: player.sponsorBlockNotice)
+        .animation(AuralysTheme.glassSpring, value: player.shuffleToastMessage)
         .sheet(isPresented: $showQueueSheet) {
             QueueSheetView()
                 .presentationDetents([.medium, .large])
@@ -256,18 +295,63 @@ struct FullPlayerView: View {
         .padding(.bottom, 8)
     }
 
-    // MARK: - Edge-to-Edge Square Cropped Artwork Hero
+    // MARK: - Interactive 3D Swipeable Artwork Hero (Swipe to Skip + Double-Tap to Like!)
 
     private func artworkHeroSection(track: Track) -> some View {
         GeometryReader { geo in
             let side = max(140, min(geo.size.width - 48, geo.size.height - 16, 356))
+            let tiltAngle = Double(max(-16, min(16, artworkDragOffsetX / 16.0)))
+            let dragScale: CGFloat = 1.0 - min(0.06, abs(artworkDragOffsetX) / 1400.0)
+
             VStack {
                 Spacer(minLength: 0)
-                CachedArtworkView(url: track.highResArtworkURL, cornerRadius: 24, maxPixelSize: 800)
-                    .frame(width: side, height: side)
-                    .scaleEffect(player.isPlaying ? 1.0 : 0.89)
-                    .shadow(color: .black.opacity(player.isPlaying ? 0.52 : 0.28), radius: player.isPlaying ? 30 : 16, y: 14)
-                    .animation(AuralysTheme.artworkSpring, value: player.isPlaying)
+                ZStack {
+                    CachedArtworkView(url: track.highResArtworkURL, cornerRadius: 24, maxPixelSize: 800)
+                        .frame(width: side, height: side)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+                        )
+                        .scaleEffect((player.isPlaying ? 1.0 : 0.89) * dragScale)
+                        .offset(x: artworkDragOffsetX)
+                        .rotation3DEffect(.degrees(tiltAngle), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
+                        .shadow(color: .black.opacity(player.isPlaying ? 0.54 : 0.28), radius: player.isPlaying ? 32 : 16, y: 14)
+                        .animation(AuralysTheme.artworkSpring, value: player.isPlaying)
+                        .onTapGesture(count: 2) {
+                            Haptics.medium()
+                            heartBurstCounter += 1
+                            if !player.isLiked(track.id) {
+                                Task { await player.toggleLike(for: track) }
+                            }
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 18)
+                                .onChanged { value in
+                                    if abs(value.translation.width) > abs(value.translation.height) {
+                                        artworkDragOffsetX = value.translation.width * 0.65
+                                    } else if artworkDragOffsetX != 0 {
+                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                                            artworkDragOffsetX = 0
+                                        }
+                                    }
+                                }
+                                .onEnded { value in
+                                    let dx = value.translation.width
+                                    if dx < -76 {
+                                        Haptics.medium()
+                                        player.skipNext()
+                                    } else if dx > 76 {
+                                        Haptics.medium()
+                                        player.skipPrevious()
+                                    }
+                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) {
+                                        artworkDragOffsetX = 0
+                                    }
+                                }
+                        )
+
+                    DoubleTapHeartBurst(triggerCount: heartBurstCounter)
+                }
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -327,13 +411,29 @@ struct FullPlayerView: View {
         }
     }
 
-    // MARK: - Interactive Glass Scrubber
+    // MARK: - Interactive Living Glass Scrubber (Zero-Stall Seek + Floating Time Bubble!)
 
     private var liquidGlassScrubber: some View {
         VStack(spacing: 8) {
             GeometryReader { geo in
-                let barHeight: CGFloat = isDraggingScrubber ? 11 : 5.5
+                let barHeight: CGFloat = isDraggingScrubber ? 10 : 5.5
+                let knobSize: CGFloat = isDraggingScrubber ? 18 : 0.01
+                let activeWidth = max(barHeight, geo.size.width * progressRatio)
+                let bubbleX = min(max(activeWidth, 28), max(28, geo.size.width - 28))
+
                 ZStack(alignment: .leading) {
+                    // Floating Glass Time Bubble right above finger while dragging
+                    if isDraggingScrubber {
+                        Text(formatTime(displayedTime))
+                            .font(.caption.monospacedDigit().weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .liquidGlass(.capsule)
+                            .position(x: bubbleX, y: -14)
+                            .transition(.scale(scale: 0.7).combined(with: .opacity))
+                    }
+
                     Capsule()
                         .fill(Color.white.opacity(0.20))
                         .frame(height: barHeight)
@@ -346,13 +446,25 @@ struct FullPlayerView: View {
                                 endPoint: .trailing
                             )
                         )
-                        .frame(width: max(barHeight, geo.size.width * progressRatio), height: barHeight)
+                        .frame(width: activeWidth, height: barHeight)
+                        .shadow(color: AuralysTheme.accentCyan.opacity(isDraggingScrubber ? 0.65 : 0.25), radius: isDraggingScrubber ? 10 : 4)
+
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: knobSize, height: knobSize)
+                        .shadow(color: AuralysTheme.accentCyan.opacity(0.7), radius: 8)
+                        .offset(x: min(max(0, activeWidth - knobSize * 0.5), max(0, geo.size.width - knobSize)))
+                        .opacity(isDraggingScrubber ? 1 : 0)
                 }
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
+                        .updating($isScrubGestureActive) { _, state, _ in
+                            state = true
+                        }
                         .onChanged { value in
+                            guard player.duration > 0 else { return }
                             if !isDraggingScrubber {
                                 Haptics.light()
                                 isDraggingScrubber = true
@@ -361,14 +473,25 @@ struct FullPlayerView: View {
                             dragProgress = ratio
                         }
                         .onEnded { value in
+                            guard player.duration > 0 else {
+                                isDraggingScrubber = false
+                                return
+                            }
                             let ratio = min(max(value.location.x / max(geo.size.width, 1), 0), 1)
+                            dragProgress = ratio
                             isDraggingScrubber = false
-                            player.seek(to: ratio * max(player.duration, 1))
+                            Haptics.selection()
+                            player.seek(to: ratio * player.duration)
                         }
                 )
+                .onChange(of: isScrubGestureActive) { _, active in
+                    if !active && isDraggingScrubber {
+                        isDraggingScrubber = false
+                    }
+                }
             }
-            .frame(height: 26)
-            .animation(.easeOut(duration: 0.14), value: isDraggingScrubber)
+            .frame(height: 28)
+            .animation(.spring(response: 0.22, dampingFraction: 0.76), value: isDraggingScrubber)
 
             HStack {
                 Text(formatTime(displayedTime))
@@ -385,21 +508,51 @@ struct FullPlayerView: View {
         }
     }
 
-    // MARK: - Primary Transport Controls
+    // MARK: - Primary Transport Controls (Spotify 3-Mode Smart Shuffle + Living Elastic Bounce!)
 
     private var primaryTransportControls: some View {
         HStack(spacing: 0) {
             Button {
                 Haptics.selection()
-                player.toggleShuffle()
+                player.cycleShuffleMode()
             } label: {
-                Image(systemName: "shuffle")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(player.isShuffleEnabled ? AuralysTheme.accentCyan : AuralysTheme.textSecondary)
-                    .frame(width: 46, height: 46)
+                ZStack {
+                    if player.shuffleMode == .smart {
+                        Circle()
+                            .fill(AuralysTheme.accentMint.opacity(0.18))
+                            .frame(width: 42, height: 42)
+                    }
+
+                    VStack(spacing: 3) {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "shuffle")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(
+                                    player.shuffleMode == .smart
+                                        ? AuralysTheme.accentMint
+                                        : (player.shuffleMode == .standard ? AuralysTheme.accentCyan : AuralysTheme.textSecondary)
+                                )
+                                .symbolEffect(.bounce, value: player.shuffleMode)
+
+                            if player.shuffleMode == .smart {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 9.5, weight: .black))
+                                    .foregroundStyle(AuralysTheme.accentMint)
+                                    .offset(x: 7, y: -6)
+                                    .transition(.scale.combined(with: .opacity))
+                            }
+                        }
+
+                        Circle()
+                            .fill(player.shuffleMode == .smart ? AuralysTheme.accentMint : AuralysTheme.accentCyan)
+                            .frame(width: 4, height: 4)
+                            .opacity(player.shuffleMode == .off ? 0 : 1)
+                    }
+                }
+                .frame(width: 46, height: 46)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Acak")
+            .buttonStyle(TactileBounceButtonStyle())
+            .accessibilityLabel(player.shuffleMode.title)
 
             Spacer()
 
@@ -412,7 +565,7 @@ struct FullPlayerView: View {
                     .foregroundStyle(.white)
                     .frame(width: 56, height: 56)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactileBounceButtonStyle())
             .accessibilityLabel("Lagu sebelumnya")
 
             Spacer()
@@ -422,6 +575,12 @@ struct FullPlayerView: View {
                 player.togglePlayPause()
             } label: {
                 ZStack {
+                    Circle()
+                        .fill(Color.white.opacity(player.isPlaying ? 0.16 : 0.0))
+                        .frame(width: 84, height: 84)
+                        .blur(radius: 10)
+                        .animation(.easeInOut(duration: 0.45), value: player.isPlaying)
+
                     Circle()
                         .fill(Color.white)
                         .frame(width: 72, height: 72)
@@ -438,9 +597,9 @@ struct FullPlayerView: View {
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .shadow(color: .white.opacity(0.22), radius: 14)
+                .shadow(color: .white.opacity(player.isPlaying ? 0.28 : 0.16), radius: 16)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactileBounceButtonStyle(pressedScale: 0.89))
             .accessibilityLabel(player.isPlaying ? "Jeda" : "Putar")
 
             Spacer()
@@ -454,7 +613,7 @@ struct FullPlayerView: View {
                     .foregroundStyle(.white)
                     .frame(width: 56, height: 56)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactileBounceButtonStyle())
             .accessibilityLabel("Lagu berikutnya")
 
             Spacer()
@@ -463,12 +622,19 @@ struct FullPlayerView: View {
                 Haptics.selection()
                 player.cycleRepeatMode()
             } label: {
-                Image(systemName: player.repeatMode.iconName)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(player.repeatMode != .off ? AuralysTheme.accentCyan : AuralysTheme.textSecondary)
-                    .frame(width: 46, height: 46)
+                VStack(spacing: 3) {
+                    Image(systemName: player.repeatMode.iconName)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(player.repeatMode != .off ? AuralysTheme.accentCyan : AuralysTheme.textSecondary)
+                        .symbolEffect(.bounce, value: player.repeatMode)
+                    Circle()
+                        .fill(AuralysTheme.accentCyan)
+                        .frame(width: 4, height: 4)
+                        .opacity(player.repeatMode == .off ? 0 : 1)
+                }
+                .frame(width: 46, height: 46)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactileBounceButtonStyle())
             .accessibilityLabel("Mode ulangi")
         }
     }
@@ -490,8 +656,8 @@ struct FullPlayerView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Lirik karaoke")
+            .buttonStyle(TactileBounceButtonStyle())
+            .accessibilityLabel("Lirik karaoke")
 
                 Button {
                     Haptics.light()
@@ -503,7 +669,7 @@ struct FullPlayerView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileBounceButtonStyle())
                 .accessibilityLabel("Buat Poster Story Lirik")
 
                 Button {
@@ -516,7 +682,7 @@ struct FullPlayerView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileBounceButtonStyle())
                 .accessibilityLabel("Dengar Bersama")
 
                 Button {
@@ -529,7 +695,7 @@ struct FullPlayerView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileBounceButtonStyle())
                 .accessibilityLabel("Ekualiser & Tempo FX")
 
                 Button {
@@ -560,7 +726,7 @@ struct FullPlayerView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 46)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileBounceButtonStyle())
                 .accessibilityLabel("Unduh offline")
 
                 Button {
@@ -573,7 +739,7 @@ struct FullPlayerView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileBounceButtonStyle())
                 .accessibilityLabel("Antrean putar")
             }
             .padding(.horizontal, 10)

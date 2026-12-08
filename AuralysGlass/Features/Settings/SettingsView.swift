@@ -207,19 +207,19 @@ struct SettingsView: View {
                         HStack {
                             Text("Aplikasi")
                             Spacer()
-                            Text("Aurora v5.0 (Auvalys + Liquid Glass)")
+                            Text("Aurora v6.0 (Spotify + Auvalys + Liquid Glass)")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                         HStack {
                             Text("Core Engine")
                             Spacer()
-                            Text("HLS Exact 1.0x • 2-Pass Metal • Ad-Free")
+                            Text("Smart Shuffle ✨ • Zero-Stall Seek • 2-Pass Metal")
                                 .foregroundStyle(AuralysTheme.accentMint)
                         }
                         HStack {
                             Text("Fitur Kreatif")
                             Spacer()
-                            Text("Karaoke • Chord • Story • Spotify • Sync")
+                            Text("8 Poster + Musik MP4 • Vision Depth • Chord • Sync")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                     }

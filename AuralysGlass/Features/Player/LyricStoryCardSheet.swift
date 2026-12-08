@@ -1,51 +1,106 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
-enum LyricStoryTheme: String, CaseIterable, Identifiable {
-    case liquidGlass = "Liquid Glass"
-    case editorialVinyl = "Editorial"
-    case obsidianNeon = "Neon Aurora"
-    case sunsetGradient = "Sunset"
-    case minimalPaper = "Paper"
-
-    var id: String { rawValue }
-}
-
-enum LyricStoryAspect: String, CaseIterable, Identifiable {
-    case story9x16 = "Story 9:16"
-    case feed4x5 = "Post 4:5"
+enum PosterTemplate: String, CaseIterable, Identifiable {
+    case auvalysFotolive = "Fotolive"
+    case vinylRecord = "Vinyl"
+    case polaroidTape = "Polaroid"
+    case musicReceipt = "Struk"
+    case cdJewelCase = "CD Y2K"
+    case magazineCover = "Magazine"
+    case lockscreen26 = "Lockscreen"
+    case neonAurora = "Neon"
 
     var id: String { rawValue }
 
-    var renderSize: CGSize {
+    var iconName: String {
         switch self {
-        case .story9x16: return CGSize(width: 540, height: 960)
-        case .feed4x5: return CGSize(width: 540, height: 675)
+        case .auvalysFotolive: return "sparkles.rectangle.stack"
+        case .vinylRecord: return "record.circle"
+        case .polaroidTape: return "photo.artframe"
+        case .musicReceipt: return "doc.text"
+        case .cdJewelCase: return "opticaldisc"
+        case .magazineCover: return "newspaper"
+        case .lockscreen26: return "iphone"
+        case .neonAurora: return "waveform.path.ecg"
         }
     }
 }
 
-private struct ShareImagePayload: Identifiable {
-    let id = UUID()
-    let image: UIImage
+enum LyricStoryAspect: String, CaseIterable, Identifiable {
+    case story9x16 = "TikTok / Story 9:16"
+    case feed4x5 = "Post 4:5"
+
+    var id: String { rawValue }
+
+    /// Canonical preview canvas size (all templates are designed 1:1 for this geometry)
+    var previewSize: CGSize {
+        switch self {
+        case .story9x16: return CGSize(width: 248, height: 440)
+        case .feed4x5: return CGSize(width: 276, height: 345)
+        }
+    }
+
+    /// Strictly even target HD output pixel dimensions (required for H.264 video encoding)
+    var renderSize: CGSize {
+        switch self {
+        case .story9x16: return CGSize(width: 1080, height: 1920)
+        case .feed4x5: return CGSize(width: 1088, height: 1360)
+        }
+    }
 }
 
-/// Auvalys-style Viral Lyric Story & Poster Card Studio:
-/// - Select 1 to 5 favorite lines from the active track
-/// - Switch between 5 aesthetic themes + Story (9:16) / Post (4:5) aspect ratios
-/// - Renders razor-sharp PNG via SwiftUI `ImageRenderer` and exports directly to Instagram Story / WhatsApp / Photos!
+enum PosterExportFormat: String, CaseIterable, Identifiable {
+    case imagePNG = "Poster HD (PNG)"
+    case videoWithMusic = "Video + Musik (MP4)"
+
+    var id: String { rawValue }
+}
+
+private struct ShareActivityPayload: Identifiable {
+    let id = UUID()
+    let items: [Any]
+}
+
+/// Viral TikTok Auvalys Poster & Music Card Studio:
+/// - 8 Viral Templates: Fotolive Glass, Vinyl Record, Polaroid Tape, Receiptify Struk, CD Jewel Y2K, Magazine, iOS 26 Lockscreen, Neon Aurora
+/// - Custom Photo Background (`PhotosPicker`) + On-Device Apple Vision Depth Cutout (`VNGenerateForegroundInstanceMaskRequest`)
+/// - Export as Crisp 1080p HD PNG OR 12-Second Animated Video WITH Real Playing Song Audio (`.mp4`) for TikTok & IG Story!
 struct LyricStoryCardSheet: View {
     let track: Track
     let lyrics: TrackLyrics?
 
+    @Environment(AudioPlayerEngine.self) private var player
+    @Environment(YTMusicAuthManager.self) private var authManager
+    @Environment(OfflineDownloadManager.self) private var downloadManager
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedLineIDs: Set<Int> = []
-    @State private var theme: LyricStoryTheme = .liquidGlass
+    @State private var template: PosterTemplate = .auvalysFotolive
     @State private var aspect: LyricStoryAspect = .story9x16
+    @State private var exportFormat: PosterExportFormat = .videoWithMusic
     @State private var artworkImage: UIImage?
-    @State private var sharePayload: ShareImagePayload?
+    @State private var customPhotoItem: PhotosPickerItem?
+    @State private var customBackgroundImage: UIImage?
+    @State private var subjectCutoutImage: UIImage?
+    @State private var enableDepthCutout = true
+    @State private var isExtractingCutout = false
+    @State private var cutoutTask: Task<Void, Never>?
+    @State private var lastExportedVideoURL: URL?
     @State private var customQuote: String = ""
+
+    @State private var clipStartSeconds: Double = 0
+    @State private var clipDurationSeconds: Double = 12
+    @State private var isExporting = false
+    @State private var exportProgress: Double = 0
+    @State private var exportError: String?
+    @State private var sharePayload: ShareActivityPayload?
+
+    private var maxClipStart: Double {
+        let total = max(player.duration, track.durationSeconds)
+        return max(0, total - clipDurationSeconds)
+    }
 
     private var availableLines: [LyricLine] {
         (lyrics?.lines ?? []).filter {
@@ -68,49 +123,271 @@ struct LyricStoryCardSheet: View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 18) {
-                    // Live Card Preview
-                    storyCardCanvas(
-                        track: track,
-                        lines: selectedTexts,
-                        artwork: artworkImage,
-                        theme: theme,
-                        aspect: aspect
-                    )
-                    .frame(
-                        width: aspect == .story9x16 ? 240 : 270,
-                        height: aspect == .story9x16 ? 426 : 338
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .shadow(color: .black.opacity(0.5), radius: 22, y: 12)
-                    .padding(.top, 6)
+                    // Live Interactive Poster Canvas Preview
+                    ZStack(alignment: .bottomTrailing) {
+                        posterCanvas(
+                            track: track,
+                            lines: selectedTexts,
+                            artwork: artworkImage,
+                            customBG: customBackgroundImage,
+                            subjectCutout: enableDepthCutout ? subjectCutoutImage : nil,
+                            template: template,
+                            aspect: aspect
+                        )
+                        .frame(
+                            width: aspect.previewSize.width,
+                            height: aspect.previewSize.height
+                        )
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                        )
+                        .shadow(color: .black.opacity(0.55), radius: 24, y: 12)
 
-                    // Aspect & Theme Selector
+                        if exportFormat == .videoWithMusic {
+                            HStack(spacing: 5) {
+                                Image(systemName: "music.note")
+                                    .font(.caption2.weight(.bold))
+                                Text("\(formatTime(clipStartSeconds))–\(formatTime(clipStartSeconds + clipDurationSeconds))")
+                                    .font(.caption2.monospacedDigit().weight(.bold))
+                            }
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(AuralysTheme.accentCyan, in: Capsule())
+                            .padding(10)
+                        }
+                    }
+                    .padding(.top, 6)
+                    .animation(AuralysTheme.glassSpring, value: template)
+                    .animation(AuralysTheme.glassSpring, value: aspect)
+
+                    // 8 Viral TikTok / Auvalys Template Picker
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Template Viral Auvalys & TikTok")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(PosterTemplate.allCases) { item in
+                                    let active = template == item
+                                    Button {
+                                        Haptics.selection()
+                                        withAnimation(AuralysTheme.glassSpring) {
+                                            template = item
+                                        }
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: item.iconName)
+                                                .font(.caption.weight(.bold))
+                                            Text(item.rawValue)
+                                                .font(.caption.weight(.bold))
+                                        }
+                                        .foregroundStyle(active ? .black : .white)
+                                        .padding(.horizontal, 13)
+                                        .padding(.vertical, 9)
+                                        .background(
+                                            active
+                                                ? AnyShapeStyle(LinearGradient(colors: [.white, AuralysTheme.accentCyan.opacity(0.9)], startPoint: .leading, endPoint: .trailing))
+                                                : AnyShapeStyle(AuralysTheme.cardSurface),
+                                            in: Capsule()
+                                        )
+                                        .overlay(
+                                            Capsule().strokeBorder(active ? Color.clear : AuralysTheme.hairlineBorder, lineWidth: 0.7)
+                                        )
+                                    }
+                                    .buttonStyle(TactileBounceButtonStyle(pressedScale: 0.94))
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
+                    }
+
+                    // Background Photo + Apple Vision Depth Cutout Controls
                     VStack(alignment: .leading, spacing: 12) {
-                        Picker("Ukuran", selection: $aspect) {
+                        HStack(spacing: 10) {
+                            PhotosPicker(selection: $customPhotoItem, matching: .images) {
+                                Label(
+                                    customBackgroundImage == nil ? "Pilih Foto Latar (Galeri)" : "Ganti Foto Latar",
+                                    systemImage: "photo.badge.plus"
+                                )
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(AuralysTheme.cardSurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(AuralysTheme.accentCyan.opacity(0.32), lineWidth: 0.8)
+                                )
+                            }
+
+                            if customBackgroundImage != nil {
+                                Button {
+                                    Haptics.light()
+                                    cutoutTask?.cancel()
+                                    cutoutTask = nil
+                                    isExtractingCutout = false
+                                    customBackgroundImage = nil
+                                    subjectCutoutImage = nil
+                                    customPhotoItem = nil
+                                } label: {
+                                    Image(systemName: "arrow.counterclockwise")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 44, height: 42)
+                                        .background(AuralysTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                }
+                                .buttonStyle(TactileBounceButtonStyle())
+                                .accessibilityLabel("Kembali ke cover lagu")
+                            }
+                        }
+
+                        if customBackgroundImage != nil {
+                            HStack(spacing: 10) {
+                                Image(systemName: "person.crop.rectangle.stack")
+                                    .foregroundStyle(AuralysTheme.accentMint)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Efek Kedalaman Auvalys (Potong Subjek)")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.white)
+                                    Text(isExtractingCutout ? "Memisahkan subjek dengan Apple Vision..." : (subjectCutoutImage != nil ? "Subjek berada di depan teks & kartu!" : "Gunakan foto dengan orang/objek jelas"))
+                                        .font(.caption2)
+                                        .foregroundStyle(AuralysTheme.textSecondary)
+                                }
+                                Spacer()
+                                if isExtractingCutout {
+                                    ProgressView().tint(AuralysTheme.accentMint).scaleEffect(0.85)
+                                } else {
+                                    Toggle("", isOn: $enableDepthCutout)
+                                        .labelsHidden()
+                                        .tint(AuralysTheme.accentMint)
+                                }
+                            }
+                            .padding(12)
+                            .background(AuralysTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+
+                        Picker("Rasio", selection: $aspect) {
                             ForEach(LyricStoryAspect.allCases) { item in
                                 Text(item.rawValue).tag(item)
                             }
                         }
                         .pickerStyle(.segmented)
 
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(LyricStoryTheme.allCases) { item in
-                                    let active = theme == item
+                        Picker("Format Ekspor", selection: $exportFormat) {
+                            ForEach(PosterExportFormat.allCases) { item in
+                                Text(item.rawValue).tag(item)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    .padding(.horizontal, 16)
+
+                    // Music Clip Trimmer (When exporting Video + Music MP4)
+                    if exportFormat == .videoWithMusic && maxClipStart > 1 {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Label("Potongan Musik (\(Int(clipDurationSeconds)) detik)", systemImage: "waveform.badge.plus")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                Text("\(formatTime(clipStartSeconds)) – \(formatTime(clipStartSeconds + clipDurationSeconds))")
+                                    .font(.caption.monospacedDigit().weight(.bold))
+                                    .foregroundStyle(AuralysTheme.accentCyan)
+                            }
+
+                            Slider(value: $clipStartSeconds, in: 0...maxClipStart, step: 1)
+                                .tint(AuralysTheme.accentCyan)
+
+                            HStack(spacing: 10) {
+                                Button {
+                                    Haptics.light()
+                                    if player.currentTrack?.id != track.id {
+                                        player.play(track: track)
+                                    }
+                                    player.seek(to: clipStartSeconds, forceResume: true)
+                                } label: {
+                                    Label("Dengar Potongan", systemImage: "play.circle.fill")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .background(Color.white, in: Capsule())
+                                }
+                                .buttonStyle(TactileBounceButtonStyle())
+
+                                Spacer()
+
+                                ForEach([10.0, 12.0, 15.0], id: \.self) { sec in
                                     Button {
                                         Haptics.selection()
-                                        theme = item
+                                        clipDurationSeconds = sec
+                                        clipStartSeconds = min(clipStartSeconds, maxClipStart)
                                     } label: {
-                                        Text(item.rawValue)
+                                        Text("\(Int(sec))d")
                                             .font(.caption.weight(.bold))
-                                            .foregroundStyle(active ? .black : .white)
-                                            .padding(.horizontal, 14)
-                                            .padding(.vertical, 8)
-                                            .background(active ? Color.white : AuralysTheme.cardSurface, in: Capsule())
+                                            .foregroundStyle(clipDurationSeconds == sec ? .black : .white)
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 6)
+                                            .background(clipDurationSeconds == sec ? AuralysTheme.accentMint : AuralysTheme.cardSurfaceElevated, in: Capsule())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(TactileBounceButtonStyle())
                                 }
                             }
+                        }
+                        .padding(14)
+                        .background(AuralysTheme.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .padding(.horizontal, 16)
+                    }
+
+                    // Export CTA Button + Progress
+                    VStack(spacing: 8) {
+                        Button {
+                            Haptics.medium()
+                            Task { await performExport() }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if isExporting {
+                                    ProgressView()
+                                        .tint(.black)
+                                        .scaleEffect(0.85)
+                                    Text(exportFormat == .videoWithMusic ? "Merender Video + Musik (\(Int(exportProgress * 100))%)..." : "Merender Poster HD...")
+                                } else {
+                                    Image(systemName: exportFormat == .videoWithMusic ? "film.stack" : "square.and.arrow.up")
+                                    Text(exportFormat == .videoWithMusic ? "Buat & Bagikan Video + Musik (TikTok/Story)" : "Simpan & Bagikan Poster HD (PNG)")
+                                }
+                            }
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(
+                                LinearGradient(
+                                    colors: [AuralysTheme.accentCyan, AuralysTheme.accentMint],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                ),
+                                in: Capsule()
+                            )
+                        }
+                        .buttonStyle(TactileGlassPressStyle(pressedScale: 0.96, isCapsule: true))
+                        .disabled(isExporting)
+
+                        if isExporting && exportFormat == .videoWithMusic {
+                            ProgressView(value: exportProgress)
+                                .tint(AuralysTheme.accentCyan)
+                        }
+
+                        if let exportError {
+                            Text(exportError)
+                                .font(.caption)
+                                .foregroundStyle(AuralysTheme.accentRose)
+                                .multilineTextAlignment(.center)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -142,6 +419,9 @@ struct LyricStoryCardSheet: View {
                                             selectedLineIDs.remove(line.id)
                                         } else if selectedLineIDs.count < 5 {
                                             selectedLineIDs.insert(line.id)
+                                            if let t = line.timeSeconds {
+                                                clipStartSeconds = min(max(0, t), maxClipStart)
+                                            }
                                         }
                                     } label: {
                                         HStack(spacing: 10) {
@@ -160,17 +440,17 @@ struct LyricStoryCardSheet: View {
                                             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                                         )
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(TactileGlassPressStyle(pressedScale: 0.975, cornerRadius: 14))
                                 }
                             }
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, 28)
                 }
             }
             .background(AuralysTheme.obsidianBase.ignoresSafeArea())
-            .navigationTitle("Poster & Story Lirik")
+            .navigationTitle("Auvalys Poster Studio")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -179,11 +459,12 @@ struct LyricStoryCardSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Haptics.medium()
-                        exportAndShare()
+                        Task { await performExport() }
                     } label: {
                         Label("Bagikan", systemImage: "square.and.arrow.up")
                             .fontWeight(.bold)
                     }
+                    .disabled(isExporting)
                 }
             }
         }
@@ -191,114 +472,813 @@ struct LyricStoryCardSheet: View {
             if selectedLineIDs.isEmpty {
                 selectedLineIDs = Set(availableLines.prefix(3).map(\.id))
             }
+            // Start chorus clip right around the current playback position or first selected lyric timestamp!
+            let defaultStart = availableLines.first?.timeSeconds ?? player.currentTime
+            clipStartSeconds = min(max(0, defaultStart), maxClipStart)
+
             if let url = track.highResArtworkURL {
                 artworkImage = await ImageCacheStore.shared.image(for: url, maxPixelSize: 800)
             }
         }
+        .onChange(of: maxClipStart) { _, newMax in
+            if clipStartSeconds > newMax {
+                clipStartSeconds = newMax
+            }
+        }
+        .onChange(of: customPhotoItem) { _, newItem in
+            cutoutTask?.cancel()
+            cutoutTask = nil
+            guard let newItem else {
+                isExtractingCutout = false
+                return
+            }
+            cutoutTask = Task {
+                isExtractingCutout = true
+                defer { isExtractingCutout = false }
+                guard let data = try? await newItem.loadTransferable(type: Data.self),
+                      !Task.isCancelled,
+                      let uiImage = UIImage(data: data) else {
+                    return
+                }
+                customBackgroundImage = uiImage
+                subjectCutoutImage = nil
+                let cutout = await PosterVideoExporter.extractForegroundSubject(from: uiImage)
+                if !Task.isCancelled {
+                    subjectCutoutImage = cutout
+                }
+            }
+        }
+        .onDisappear {
+            cutoutTask?.cancel()
+            if let oldURL = lastExportedVideoURL {
+                try? FileManager.default.removeItem(at: oldURL)
+                lastExportedVideoURL = nil
+            }
+        }
         .sheet(item: $sharePayload) { payload in
-            ActivityShareSheet(items: [payload.image])
+            ActivityShareSheet(items: payload.items)
         }
         .preferredColorScheme(.dark)
     }
 
+    // MARK: - HD PNG & Video + Music MP4 Export
+
     @MainActor
-    private func exportAndShare() {
-        let renderView = storyCardCanvas(
+    private func renderPosterUIImage() -> UIImage? {
+        let previewSize = aspect.previewSize
+        let renderView = posterCanvas(
             track: track,
             lines: selectedTexts,
             artwork: artworkImage,
-            theme: theme,
+            customBG: customBackgroundImage,
+            subjectCutout: enableDepthCutout ? subjectCutoutImage : nil,
+            template: template,
             aspect: aspect
         )
-        .frame(width: aspect.renderSize.width, height: aspect.renderSize.height)
+        .frame(width: previewSize.width, height: previewSize.height)
         .clipped()
 
         let renderer = ImageRenderer(content: renderView)
-        renderer.scale = 2.0 // Crisp 1080x1920 (9:16) or 1080x1350 (4:5) HD PNG!
-        if let image = renderer.uiImage {
-            sharePayload = ShareImagePayload(image: image)
+        // Render at canonical preview points scaled up cleanly to crisp 1080p HD (exact 1:1 with preview!)
+        renderer.scale = aspect.renderSize.width / previewSize.width
+        return renderer.uiImage
+    }
+
+    @MainActor
+    private func performExport() async {
+        guard !isExporting else { return }
+        exportError = nil
+        isExporting = true
+        exportProgress = 0.05
+        defer { isExporting = false }
+
+        guard let posterImage = renderPosterUIImage() else {
+            exportError = "Gagal merender poster."
+            return
+        }
+
+        if exportFormat == .imagePNG {
+            exportProgress = 1.0
+            sharePayload = ShareActivityPayload(items: [posterImage])
+            return
+        }
+
+        if let oldURL = lastExportedVideoURL {
+            try? FileManager.default.removeItem(at: oldURL)
+            lastExportedVideoURL = nil
+        }
+
+        let localAudio = await downloadManager.localURL(for: track.id)
+        do {
+            let mp4URL = try await PosterVideoExporter.exportPosterVideoWithMusic(
+                posterImage: posterImage,
+                track: track,
+                clipStartSeconds: clipStartSeconds,
+                clipDurationSeconds: clipDurationSeconds,
+                localAudioURL: localAudio,
+                session: authManager.session,
+                quality: player.preferredQuality
+            ) { progress in
+                Task { @MainActor in
+                    self.exportProgress = progress
+                }
+            }
+            lastExportedVideoURL = mp4URL
+            sharePayload = ShareActivityPayload(items: [mp4URL])
+        } catch {
+            exportError = error.localizedDescription
         }
     }
 
+    /// Bounds any landscape/portrait photo cleanly inside its parent frame without expanding ZStack width.
+    private func fullBleedImage(_ uiImage: UIImage, blurRadius: CGFloat = 0, saturation: Double = 1.0) -> some View {
+        Color.clear
+            .overlay {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFill()
+                    .blur(radius: blurRadius)
+                    .saturation(saturation)
+            }
+            .clipped()
+    }
+
+    // MARK: - 8 Viral TikTok / Auvalys Poster Templates
+
     @ViewBuilder
-    private func storyCardCanvas(
+    private func posterCanvas(
         track: Track,
         lines: [String],
         artwork: UIImage?,
-        theme: LyricStoryTheme,
+        customBG: UIImage?,
+        subjectCutout: UIImage?,
+        template: PosterTemplate,
         aspect: LyricStoryAspect
     ) -> some View {
-        let isLight = (theme == .minimalPaper)
-        let textColor: Color = isLight ? Color(red: 0.08, green: 0.09, blue: 0.12) : .white
-        let subColor: Color = isLight ? Color.black.opacity(0.62) : Color.white.opacity(0.74)
+        switch template {
+        case .auvalysFotolive:
+            fotoliveTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG, subjectCutout: subjectCutout)
+        case .vinylRecord:
+            vinylTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG)
+        case .polaroidTape:
+            polaroidTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG)
+        case .musicReceipt:
+            receiptTemplate(track: track, lines: lines, artwork: artwork)
+        case .cdJewelCase:
+            cdJewelTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG)
+        case .magazineCover:
+            magazineTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG, subjectCutout: subjectCutout)
+        case .lockscreen26:
+            lockscreenTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG, subjectCutout: subjectCutout)
+        case .neonAurora:
+            neonAuroraTemplate(track: track, lines: lines, artwork: artwork)
+        }
+    }
 
+    // 1. Auvalys Fotolive (Iconic TikTok Floating Glass Card + Optional Vision Depth Cutout!)
+    private func fotoliveTemplate(
+        track: Track,
+        lines: [String],
+        artwork: UIImage?,
+        customBG: UIImage?,
+        subjectCutout: UIImage?
+    ) -> some View {
         ZStack {
-            // Theme Background
-            switch theme {
-            case .liquidGlass:
-                ZStack {
-                    if let artwork {
-                        Image(uiImage: artwork)
-                            .resizable()
-                            .scaledToFill()
-                            .blur(radius: 42)
-                            .saturation(1.8)
-                            .overlay(Color.black.opacity(0.42))
-                    } else {
-                        LinearGradient(
-                            colors: [Color(red: 0.08, green: 0.15, blue: 0.34), Color(red: 0.12, green: 0.06, blue: 0.22)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
+            // Layer 0: Full-bleed background photo or vibrant blurred cover (strictly bounded!)
+            if let customBG {
+                fullBleedImage(customBG)
+                    .overlay(Color.black.opacity(0.24))
+            } else if let artwork {
+                fullBleedImage(artwork, blurRadius: 36, saturation: 1.8)
+                    .overlay(Color.black.opacity(0.38))
+            } else {
+                LinearGradient(colors: [Color(red: 0.06, green: 0.14, blue: 0.30), Color(red: 0.14, green: 0.05, blue: 0.24)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+
+            // Layer 1: Big Ambient Background Typography (sits BEHIND the Vision cutout subject!)
+            VStack {
+                Text(track.title.uppercased())
+                    .font(.system(size: 38, weight: .black, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .shadow(color: .black.opacity(0.45), radius: 14)
+                    .padding(.top, 52)
+                    .padding(.horizontal, 18)
+                Spacer()
+            }
+
+            // Layer 2: Apple Vision Foreground Subject Cutout standing IN FRONT of the background headline!
+            if let subjectCutout {
+                fullBleedImage(subjectCutout)
+                    .allowsHitTesting(false)
+            }
+
+            // Layer 3: Floating Auvalys Translucent Liquid Glass Music Card + Lyrics
+            VStack {
+                Spacer()
+
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.system(size: lines.count <= 2 ? 19 : 15.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    Divider().overlay(Color.white.opacity(0.22))
+
+                    HStack(spacing: 12) {
+                        artworkThumb(artwork, size: 46, radius: 10)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(track.title)
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(track.artist)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.76))
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: 28))
+                            .foregroundStyle(.white)
+                    }
+
+                    // Mini fake player progress bar
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.24))
+                            Capsule().fill(Color.white).frame(width: g.size.width * 0.56)
+                        }
+                    }
+                    .frame(height: 3.5)
+
+                    HStack {
+                        Text("AURORA • AUVALYS STUDIO")
+                            .font(.system(size: 8.5, weight: .heavy, design: .rounded))
+                            .tracking(1.4)
+                            .foregroundStyle(.white.opacity(0.68))
+                        Spacer()
+                        Image(systemName: "waveform")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(AuralysTheme.accentCyan)
                     }
                 }
-            case .editorialVinyl:
+                .padding(18)
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(Color.black.opacity(0.46))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.18), Color.white.opacity(0.03)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.32), lineWidth: 1)
+                )
+                .padding(.horizontal, 18)
+                .padding(.bottom, 26)
+            }
+        }
+    }
+
+    // 2. Viral TikTok Vinyl Record Poster
+    private func vinylTemplate(track: Track, lines: [String], artwork: UIImage?, customBG: UIImage?) -> some View {
+        ZStack {
+            if let customBG {
+                fullBleedImage(customBG, blurRadius: 26).overlay(Color.black.opacity(0.54))
+            } else {
                 LinearGradient(
-                    colors: [Color(red: 0.11, green: 0.10, blue: 0.12), Color(red: 0.04, green: 0.04, blue: 0.06)],
+                    colors: [Color(red: 0.12, green: 0.10, blue: 0.13), Color(red: 0.04, green: 0.04, blue: 0.06)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-            case .obsidianNeon:
-                LinearGradient(
-                    colors: [Color(red: 0.04, green: 0.08, blue: 0.18), Color(red: 0.26, green: 0.06, blue: 0.28), Color(red: 0.05, green: 0.05, blue: 0.09)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            case .sunsetGradient:
-                LinearGradient(
-                    colors: [Color(red: 0.85, green: 0.24, blue: 0.36), Color(red: 0.44, green: 0.14, blue: 0.56), Color(red: 0.09, green: 0.08, blue: 0.18)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            case .minimalPaper:
-                Color(red: 0.95, green: 0.94, blue: 0.91)
             }
 
-            // Inner Glass / Editorial Card
-            VStack(alignment: .leading, spacing: 18) {
-                // Header: Artwork + Song Info
-                HStack(spacing: 12) {
-                    if let artwork {
-                        Image(uiImage: artwork)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 54, height: 54)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    } else {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white.opacity(0.15))
-                            .frame(width: 54, height: 54)
-                            .overlay(Image(systemName: "music.note").foregroundStyle(textColor))
+            VStack(spacing: 18) {
+                Text("NOW SPINNING")
+                    .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                    .tracking(3.2)
+                    .foregroundStyle(.white.opacity(0.62))
+                    .padding(.top, 26)
+
+                // Album Sleeve + Peeking Black Grooved Vinyl Disc
+                ZStack {
+                    // Black Vinyl Disc peeking right
+                    ZStack {
+                        Circle()
+                            .fill(Color(red: 0.07, green: 0.07, blue: 0.08))
+                            .frame(width: 158, height: 158)
+                        ForEach([140.0, 124.0, 108.0, 92.0], id: \.self) { ring in
+                            Circle()
+                                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                                .frame(width: ring, height: ring)
+                        }
+                        Circle()
+                            .fill(AuralysTheme.accentRose.opacity(0.85))
+                            .frame(width: 48, height: 48)
+                        Circle()
+                            .fill(Color.black)
+                            .frame(width: 10, height: 10)
+                    }
+                    .offset(x: 42)
+                    .shadow(color: .black.opacity(0.55), radius: 14)
+
+                    // Front Square Album Sleeve
+                    artworkThumb(artwork, size: 162, radius: 10)
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.24), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.62), radius: 18, x: 6, y: 8)
+                        .offset(x: -24)
+                }
+                .frame(height: 170)
+
+                VStack(spacing: 4) {
+                    Text(track.title)
+                        .font(.system(size: 19, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                    Text(track.artist.uppercased())
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .tracking(1.6)
+                        .foregroundStyle(AuralysTheme.accentCyan)
+                }
+                .padding(.horizontal, 20)
+
+                VStack(spacing: 6) {
+                    ForEach(Array(lines.prefix(4).enumerated()), id: \.offset) { _, line in
+                        Text("“\(line)”")
+                            .font(.system(size: 14, weight: .semibold, design: .serif))
+                            .italic()
+                            .foregroundStyle(.white.opacity(0.92))
+                            .multilineTextAlignment(.center)
+                    }
+                }
+                .padding(.horizontal, 24)
+
+                Spacer()
+
+                HStack {
+                    Text("33 RPM • STEREO")
+                    Spacer()
+                    Text("AURORA VINYL")
+                }
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.50))
+                .padding(.horizontal, 22)
+                .padding(.bottom, 22)
+            }
+        }
+    }
+
+    // 3. Viral Aesthetic Polaroid + Masking Tape
+    private func polaroidTemplate(track: Track, lines: [String], artwork: UIImage?, customBG: UIImage?) -> some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.16, green: 0.15, blue: 0.18), Color(red: 0.08, green: 0.08, blue: 0.10)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            VStack(spacing: 14) {
+                Spacer(minLength: 10)
+
+                ZStack(alignment: .top) {
+                    // Cream Polaroid Instant Frame
+                    VStack(spacing: 12) {
+                        if let photo = customBG ?? artwork {
+                            Image(uiImage: photo)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 192, height: 192)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                        } else {
+                            Color.black.opacity(0.2).frame(width: 192, height: 192)
+                        }
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(lines.first ?? track.title)
+                                .font(.system(size: 13.5, weight: .bold, design: .serif))
+                                .italic()
+                                .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.14))
+                                .lineLimit(3)
+
+                            HStack {
+                                Text("\(track.title) — \(track.artist)")
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color.black.opacity(0.58))
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                        }
+                        .frame(width: 192, alignment: .leading)
+                    }
+                    .padding(14)
+                    .padding(.bottom, 10)
+                    .background(Color(red: 0.97, green: 0.96, blue: 0.93), in: RoundedRectangle(cornerRadius: 4))
+                    .shadow(color: .black.opacity(0.45), radius: 18, y: 12)
+                    .rotationEffect(.degrees(-2.2))
+
+                    // Translucent Masking Tape Strip at top
+                    Rectangle()
+                        .fill(Color(red: 0.94, green: 0.89, blue: 0.72).opacity(0.76))
+                        .frame(width: 78, height: 22)
+                        .rotationEffect(.degrees(3))
+                        .offset(y: -10)
+                }
+
+                // Aesthetic audio waveform bar beneath Polaroid
+                HStack(spacing: 3) {
+                    ForEach(0..<22, id: \.self) { i in
+                        let h = CGFloat(6 + ((i * 11 + 5) % 18))
+                        Capsule()
+                            .fill(i < 13 ? Color.white : Color.white.opacity(0.32))
+                            .frame(width: 3, height: h)
+                    }
+                }
+                .padding(.top, 6)
+
+                Text("AURORA • POLAROID MEMORY")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .tracking(1.8)
+                    .foregroundStyle(.white.opacity(0.58))
+
+                Spacer(minLength: 10)
+            }
+            .padding(18)
+        }
+    }
+
+    // 4. Viral Receiptify / Struk Musik Thermal Paper Poster
+    private func receiptTemplate(track: Track, lines: [String], artwork: UIImage?) -> some View {
+        ZStack {
+            Color(red: 0.08, green: 0.09, blue: 0.11)
+
+            VStack(spacing: 10) {
+                Text("AURORA MUSIC")
+                    .font(.system(size: 18, weight: .black, design: .monospaced))
+                    .tracking(2.0)
+                Text("ORDER #0052 • DIGITAL RECEIPT")
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.black.opacity(0.6))
+
+                dashedLine
+
+                HStack(spacing: 10) {
+                    artworkThumb(artwork, size: 42, radius: 4)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title.uppercased())
+                            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                            .lineLimit(2)
+                        Text(track.artist.uppercased())
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.black.opacity(0.65))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Text(track.formattedDuration.isEmpty ? "3:33" : track.formattedDuration)
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                }
+
+                dashedLine
+
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(lines.prefix(4).enumerated()), id: \.offset) { idx, line in
+                        HStack(alignment: .top, spacing: 6) {
+                            Text(String(format: "%02d", idx + 1))
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.black.opacity(0.55))
+                            Text(line)
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+
+                dashedLine
+
+                HStack {
+                    Text("QUALITY: HI-RES AD-FREE")
+                    Spacer()
+                    Text("TOTAL: RP 0")
+                }
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+
+                // Authentic thermal receipt barcode
+                HStack(spacing: 1.5) {
+                    ForEach(0..<34, id: \.self) { i in
+                        Rectangle()
+                            .fill(Color.black)
+                            .frame(width: (i % 3 == 0) ? 2.8 : 1.2, height: 28)
+                    }
+                }
+                .padding(.top, 4)
+
+                Text("THANK YOU FOR LISTENING!")
+                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                    .tracking(1.4)
+            }
+            .foregroundStyle(Color(red: 0.10, green: 0.10, blue: 0.12))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 20)
+            .background(Color(red: 0.96, green: 0.95, blue: 0.92), in: RoundedRectangle(cornerRadius: 4))
+            .shadow(color: .black.opacity(0.55), radius: 18, y: 10)
+            .padding(22)
+        }
+    }
+
+    private var dashedLine: some View {
+        Rectangle()
+            .stroke(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            .foregroundStyle(Color.black.opacity(0.35))
+            .frame(height: 1)
+    }
+
+    // 5. Y2K Glossy CD Jewel Case
+    private func cdJewelTemplate(track: Track, lines: [String], artwork: UIImage?, customBG: UIImage?) -> some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.06, green: 0.07, blue: 0.14), Color(red: 0.14, green: 0.08, blue: 0.22), Color(red: 0.04, green: 0.05, blue: 0.08)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            VStack(spacing: 16) {
+                Spacer(minLength: 8)
+
+                // Glossy Y2K CD Jewel Case Box
+                HStack(spacing: 0) {
+                    // Ribbed clear plastic spine
+                    VStack(spacing: 3) {
+                        ForEach(0..<18, id: \.self) { _ in
+                            Rectangle().fill(Color.white.opacity(0.18)).frame(height: 2)
+                        }
+                    }
+                    .frame(width: 18)
+                    .padding(.vertical, 10)
+                    .background(Color.white.opacity(0.08))
+
+                    ZStack {
+                        if let cover = customBG ?? artwork {
+                            Image(uiImage: cover)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 182, height: 182)
+                                .clipped()
+                        } else {
+                            Color.white.opacity(0.12).frame(width: 182, height: 182)
+                        }
+
+                        // Diagonal glossy plastic reflection
+                        LinearGradient(
+                            colors: [.white.opacity(0.30), .clear, .white.opacity(0.12), .clear],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .frame(width: 182, height: 182)
+
+                        // Parental / Hi-Res Sticker
+                        VStack {
+                            Spacer()
+                            HStack {
+                                Spacer()
+                                Text("AURORA HI-RES")
+                                    .font(.system(size: 7.5, weight: .black, design: .monospaced))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 2))
+                                    .padding(8)
+                            }
+                        }
+                    }
+                    .frame(width: 182, height: 182)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.42), lineWidth: 1.4))
+                .shadow(color: AuralysTheme.accentCyan.opacity(0.28), radius: 20, y: 12)
+
+                VStack(spacing: 4) {
+                    Text(track.title)
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(track.artist)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(AuralysTheme.accentCyan)
+                }
+
+                VStack(spacing: 6) {
+                    ForEach(Array(lines.prefix(3).enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.90))
+                            .multilineTextAlignment(.center)
+                    }
+                }
+                .padding(.horizontal, 22)
+
+                Spacer(minLength: 8)
+            }
+            .padding(16)
+        }
+    }
+
+    // 6. Editorial Vogue / Pitchfork Magazine Cover (Supports Apple Vision Subject Depth Cutout!)
+    private func magazineTemplate(
+        track: Track,
+        lines: [String],
+        artwork: UIImage?,
+        customBG: UIImage?,
+        subjectCutout: UIImage?
+    ) -> some View {
+        ZStack {
+            if let photo = customBG ?? artwork {
+                fullBleedImage(photo)
+                    .overlay(
+                        LinearGradient(
+                            colors: [.black.opacity(0.32), .clear, .black.opacity(0.78)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            } else {
+                Color(red: 0.09, green: 0.09, blue: 0.11)
+            }
+
+            // Giant Editorial Masthead behind the subject cutout
+            VStack {
+                Text("AURORA")
+                    .font(.system(size: 56, weight: .black, design: .serif))
+                    .tracking(4.5)
+                    .foregroundStyle(.white.opacity(0.95))
+                    .padding(.top, 22)
+                Spacer()
+            }
+
+            if let subjectCutout {
+                fullBleedImage(subjectCutout)
+                    .allowsHitTesting(false)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("SPECIAL ISSUE")
+                    Spacer()
+                    Text("TRACK OF THE DAY")
+                }
+                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .tracking(1.6)
+                .foregroundStyle(.white.opacity(0.78))
+                .padding(.top, 12)
+
+                Spacer()
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(track.artist.uppercased())
+                        .font(.system(size: 10.5, weight: .black, design: .monospaced))
+                        .tracking(2.0)
+                        .foregroundStyle(AuralysTheme.accentCyan)
+
+                    Text(track.title)
+                        .font(.system(size: 24, weight: .black, design: .serif))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+
+                    Text("“\(lines.prefix(2).joined(separator: " "))”")
+                        .font(.system(size: 13.5, weight: .medium, design: .serif))
+                        .italic()
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(4)
+                }
+                .padding(.bottom, 22)
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
+    // 7. iOS 26 Lockscreen Now Playing Glass Widget
+    private func lockscreenTemplate(
+        track: Track,
+        lines: [String],
+        artwork: UIImage?,
+        customBG: UIImage?,
+        subjectCutout: UIImage?
+    ) -> some View {
+        ZStack {
+            if let photo = customBG ?? artwork {
+                fullBleedImage(photo)
+                    .overlay(Color.black.opacity(0.28))
+            } else {
+                LinearGradient(colors: [Color(red: 0.08, green: 0.14, blue: 0.28), Color(red: 0.04, green: 0.04, blue: 0.08)], startPoint: .top, endPoint: .bottom)
+            }
+
+            VStack(spacing: 4) {
+                Text("09:41")
+                    .font(.system(size: 64, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .shadow(color: .black.opacity(0.35), radius: 12)
+                    .padding(.top, 38)
+                Spacer()
+            }
+
+            if let subjectCutout {
+                fullBleedImage(subjectCutout)
+                    .allowsHitTesting(false)
+            }
+
+            VStack {
+                Spacer()
+
+                if let firstLine = lines.first {
+                    Text("“\(firstLine)”")
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.42), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.26), lineWidth: 0.8))
+                        .padding(.horizontal, 18)
+                }
+
+                // iOS 26 Lockscreen Media Player Pill
+                VStack(spacing: 12) {
+                    HStack(spacing: 10) {
+                        artworkThumb(artwork, size: 46, radius: 10)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(track.title)
+                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(track.artist)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.white.opacity(0.74))
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "waveform")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(AuralysTheme.accentCyan)
                     }
 
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.24))
+                            Capsule().fill(Color.white).frame(width: g.size.width * 0.44)
+                        }
+                    }
+                    .frame(height: 4)
+
+                    HStack(spacing: 28) {
+                        Image(systemName: "backward.fill")
+                        Image(systemName: "pause.fill").font(.title3)
+                        Image(systemName: "forward.fill")
+                    }
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                }
+                .padding(16)
+                .background(Color.black.opacity(0.48), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(0.32), lineWidth: 1))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 26)
+            }
+        }
+    }
+
+    // 8. Neon Aurora Cinema
+    private func neonAuroraTemplate(track: Track, lines: [String], artwork: UIImage?) -> some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.04, green: 0.09, blue: 0.22), Color(red: 0.24, green: 0.06, blue: 0.32), Color(red: 0.04, green: 0.05, blue: 0.09)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    artworkThumb(artwork, size: 52, radius: 12)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title)
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
-                            .foregroundStyle(textColor)
+                            .font(.system(size: 15.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
                             .lineLimit(2)
                         Text(track.artist)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(subColor)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(AuralysTheme.accentCyan)
                             .lineLimit(1)
                     }
                     Spacer()
@@ -306,48 +1286,61 @@ struct LyricStoryCardSheet: View {
 
                 Spacer(minLength: 8)
 
-                // Lyric Quote Lines
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, text in
-                        Text(text)
-                            .font(.system(size: lines.count <= 2 ? 24 : 19, weight: .bold, design: .rounded))
-                            .foregroundStyle(textColor)
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.system(size: lines.count <= 2 ? 22 : 17.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
                 Spacer(minLength: 8)
 
-                // Watermark footer
                 HStack {
-                    HStack(spacing: 6) {
-                        Image(systemName: "waveform")
-                            .font(.caption.weight(.bold))
-                        Text("AURORA MUSIC")
-                            .font(.system(size: 11, weight: .heavy, design: .rounded))
-                            .tracking(1.4)
-                    }
-                    .foregroundStyle(subColor)
+                    Label("AURORA MUSIC", systemImage: "sparkles")
+                        .font(.system(size: 10, weight: .heavy, design: .rounded))
+                        .tracking(1.4)
+                        .foregroundStyle(AuralysTheme.accentMint)
                     Spacer()
-                    Text("Liquid Glass")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(subColor.opacity(0.8))
+                    Text("LIQUID GLASS")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.6))
                 }
             }
-            .padding(24)
-            .background(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(isLight ? Color.white.opacity(0.75) : Color.white.opacity(theme == .liquidGlass ? 0.14 : 0.08))
-            )
+            .padding(22)
+            .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .strokeBorder(
-                        isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.28),
-                        lineWidth: 1.0
+                        LinearGradient(colors: [AuralysTheme.accentCyan.opacity(0.65), AuralysTheme.accentIndigo.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 1.2
                     )
             )
-            .padding(aspect == .story9x16 ? 26 : 20)
+            .padding(20)
         }
+    }
+
+    @ViewBuilder
+    private func artworkThumb(_ artwork: UIImage?, size: CGFloat, radius: CGFloat) -> some View {
+        if let artwork {
+            Image(uiImage: artwork)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        } else {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(Color.white.opacity(0.16))
+                .frame(width: size, height: size)
+                .overlay(Image(systemName: "music.note").foregroundStyle(.white))
+        }
+    }
+
+    private func formatTime(_ seconds: Double) -> String {
+        guard seconds.isFinite && seconds >= 0 else { return "0:00" }
+        let total = Int(seconds.rounded(.down))
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 

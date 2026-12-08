@@ -3,7 +3,7 @@ import MetalKit
 import SwiftUI
 import UIKit
 
-/// Strictly 16-byte aligned (6 x SIMD4<Float> = 96 bytes) shared uniform block
+/// Strictly 16-byte aligned (7 x SIMD4<Float> = 112 bytes) shared uniform block
 /// matching `struct LiquidDockUniforms` in `LiquidGlassCompositor.metal` 1:1.
 struct LiquidDockUniforms {
     var stripAndBlur: SIMD4<Float>
@@ -12,6 +12,7 @@ struct LiquidDockUniforms {
     var loupeGeom: SIMD4<Float>
     var opticsA: SIMD4<Float>
     var opticsB: SIMD4<Float>
+    var touchRipple: SIMD4<Float>
 }
 
 /// Non-observable weak-reference bridge connecting the isolated Backdrop & Foreground
@@ -607,8 +608,8 @@ struct MetalLiquidDockView: UIViewRepresentable {
                 return
             }
 
-            // Acquire free ring slot (non-blocking timeout prevents main-thread deadlock if GPU stalls)
-            guard inFlightSemaphore.wait(timeout: .now() + .milliseconds(16)) == .success else {
+            // Non-blocking ring acquisition so heavy background GPU work (Vision / MP4 export) never stalls main thread
+            guard inFlightSemaphore.wait(timeout: .now()) == .success else {
                 return
             }
 
@@ -641,7 +642,7 @@ struct MetalLiquidDockView: UIViewRepresentable {
                 semaphore.signal()
             }
 
-            // Build exact 96-byte aligned uniforms shared across all 3 passes
+            // Build exact 112-byte aligned uniforms shared across all 3 passes
             let stripW = Float(stripSize.width)
             let stripH = Float(stripSize.height)
             let dockW = Float(LiquidLoupePhysics.dockWidth(forContainerWidth: stripSize.width))
@@ -656,7 +657,7 @@ struct MetalLiquidDockView: UIViewRepresentable {
                 safeAreaBottom: safeAreaBottom
             )
             let loupeScale = physics.loupeScale
-
+            let miniPressScale = Float(physics.miniPressScale)
             var uniforms = LiquidDockUniforms(
                 stripAndBlur: SIMD4<Float>(
                     stripW,
@@ -673,8 +674,8 @@ struct MetalLiquidDockView: UIViewRepresentable {
                 miniRect: SIMD4<Float>(
                     stripW * 0.5 + Float(bridge.miniSwipeOffsetX * 0.3),
                     miniCY,
-                    dockW * 0.5,
-                    miniHalfH
+                    dockW * 0.5 * miniPressScale,
+                    miniHalfH * miniPressScale
                 ),
                 loupeGeom: SIMD4<Float>(
                     Float(loupeCenter.x),
@@ -693,6 +694,12 @@ struct MetalLiquidDockView: UIViewRepresentable {
                     Float(glassConfig.saturation / 100.0),
                     glassConfig.overLight ? 1.0 : 0.0,
                     0.0
+                ),
+                touchRipple: SIMD4<Float>(
+                    Float(physics.touchRippleCenter.x),
+                    Float(physics.touchRippleCenter.y),
+                    Float(physics.touchRippleProgress),
+                    Float(physics.touchRippleEnergy)
                 )
             )
 

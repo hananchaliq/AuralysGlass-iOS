@@ -66,8 +66,22 @@ struct LiquidDockVisualLayer: View {
 
             // Artwork + Title/Artist + Heart + Luminous White Play/Pause + Next
             HStack(spacing: 10) {
-                CachedArtworkView(url: track.thumbnailURL, cornerRadius: 10, maxPixelSize: 160)
-                    .frame(width: 42, height: 42)
+                ZStack(alignment: .bottomTrailing) {
+                    CachedArtworkView(url: track.thumbnailURL, cornerRadius: 10, maxPixelSize: 160)
+                        .frame(width: 42, height: 42)
+                    if player.isPlaying {
+                        LiveAudioVisualizerBars(
+                            isPlaying: player.isPlaying,
+                            tint: AuralysTheme.accentCyan,
+                            barWidth: 2.0,
+                            maxHeight: 9
+                        )
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 3)
+                        .background(Color.black.opacity(0.62), in: Capsule())
+                        .padding(2)
+                    }
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     MarqueeText(
@@ -117,6 +131,7 @@ struct LiquidDockVisualLayer: View {
             .frame(maxHeight: .infinity)
         }
         .frame(width: width, height: LiquidLoupePhysics.miniHeight)
+        .scaleEffect(physics.miniPressScale)
         .clipShape(Capsule())
     }
 
@@ -154,6 +169,7 @@ struct LiquidDockVisualLayer: View {
                 ForEach(Array(tabs.enumerated()), id: \.element.id) { idx, tab in
                     let isHighlighted = (physics.hoveredIndex ?? physics.activeIndex) == idx
                     let isLensHover = physics.hoveredIndex == idx
+                    let isPopping = physics.tabTapBounceIndex == idx
                     let fgColor = isHighlighted ? activeColor : inactiveColor
 
                     VStack(spacing: 2.5) {
@@ -162,6 +178,8 @@ struct LiquidDockVisualLayer: View {
                             isActive: isHighlighted,
                             tint: fgColor
                         )
+                        .scaleEffect(isPopping ? 1.16 : 1.0)
+                        .animation(.spring(response: 0.22, dampingFraction: 0.56), value: isPopping)
 
                         Text(glassConfig.label(for: idx))
                             .font(.system(size: 10.75, weight: isHighlighted ? .semibold : .medium))
@@ -169,8 +187,8 @@ struct LiquidDockVisualLayer: View {
                             .foregroundStyle(fgColor)
                             .lineLimit(1)
                     }
-                    .scaleEffect(isLensHover ? 1.06 : 1.0)
-                    .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isLensHover)
+                    .scaleEffect(isLensHover ? 1.08 : 1.0)
+                    .animation(.spring(response: 0.22, dampingFraction: 0.74), value: isLensHover)
                     .frame(width: tabW, height: LiquidLoupePhysics.trackHeight)
                 }
             }
@@ -198,6 +216,7 @@ struct LiquidDockHitOverlay: View {
     @Environment(AudioPlayerEngine.self) private var player
     @Environment(LiquidGlassConfig.self) private var glassConfig
     @GestureState private var isNavGestureActive = false
+    @GestureState private var isMiniGestureActive = false
 
     private let tabs = AppTab.allCases
 
@@ -223,37 +242,69 @@ struct LiquidDockHitOverlay: View {
     }
 
     private func miniPlayerHitTarget(track: Track, width: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            // Left & center body: tap to expand, swipe horizontally to skip, swipe up to expand
+        let stripH = LiquidLoupePhysics.stripHeight(safeAreaBottom: safeAreaBottom)
+        let bottomM = LiquidLoupePhysics.bottomMargin(safeAreaBottom: safeAreaBottom)
+        let miniCY = stripH - bottomM - LiquidLoupePhysics.barHeight - LiquidLoupePhysics.dockGap - LiquidLoupePhysics.miniHeight * 0.5
+        let dockLeft = (containerWidth - width) * 0.5
+
+        return HStack(spacing: 0) {
+            // Left & center body: instant tactile press, tap to expand, swipe horizontally to skip, swipe up to expand
             Color.clear
                 .contentShape(Rectangle())
-                .onTapGesture {
-                    Haptics.light()
-                    onExpandPlayer()
-                }
                 .gesture(
-                    DragGesture(minimumDistance: 20)
+                    DragGesture(minimumDistance: 0)
+                        .updating($isMiniGestureActive) { _, state, _ in
+                            state = true
+                        }
                         .onChanged { value in
-                            if abs(value.translation.width) > abs(value.translation.height) {
+                            let touchPt = CGPoint(
+                                x: dockLeft + value.location.x,
+                                y: miniCY - LiquidLoupePhysics.miniHeight * 0.5 + value.location.y
+                            )
+                            if !physics.isMiniPlayerPressed {
+                                physics.setMiniPlayerPressed(true, stripPoint: touchPt)
+                            } else {
+                                physics.updateTouchRipplePosition(touchPt)
+                            }
+                            if abs(value.translation.width) > 12 && abs(value.translation.width) > abs(value.translation.height) {
                                 miniSwipeOffsetX = value.translation.width
                                 bridge.miniSwipeOffsetX = value.translation.width
                             }
                         }
                         .onEnded { value in
-                            if value.translation.height < -28 {
+                            physics.setMiniPlayerPressed(false)
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            if abs(dx) < 12 && abs(dy) < 12 {
                                 Haptics.light()
                                 onExpandPlayer()
-                            } else if value.translation.width < -52 {
+                            } else if dy < -28 {
+                                Haptics.light()
+                                onExpandPlayer()
+                            } else if dx < -52 {
                                 Haptics.light()
                                 player.skipNext()
-                            } else if value.translation.width > 52 {
+                            } else if dx > 52 {
                                 Haptics.light()
                                 player.skipPrevious()
                             }
                             bridge.miniSwipeOffsetX = 0
-                            miniSwipeOffsetX = 0
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
+                                miniSwipeOffsetX = 0
+                            }
                         }
                 )
+                .onChange(of: isMiniGestureActive) { _, active in
+                    if !active {
+                        physics.setMiniPlayerPressed(false)
+                        bridge.miniSwipeOffsetX = 0
+                        if miniSwipeOffsetX != 0 {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
+                                miniSwipeOffsetX = 0
+                            }
+                        }
+                    }
+                }
                 .accessibilityElement()
                 .accessibilityLabel("\(track.title) oleh \(track.artist)")
                 .accessibilityHint("Ketuk untuk membuka pemutar penuh")
@@ -263,10 +314,11 @@ struct LiquidDockHitOverlay: View {
                     onExpandPlayer()
                 }
 
-            // Trailing action buttons aligned 1:1 over the Metal-rendered icons
+            // Trailing action buttons aligned 1:1 over the Metal-rendered icons (with GPU touch ripples!)
             HStack(spacing: 5) {
                 Button {
                     Haptics.light()
+                    physics.triggerTouchRipple(atStripPoint: CGPoint(x: dockLeft + width - 98, y: miniCY), energy: 0.95)
                     Task { await player.toggleLike(for: track) }
                 } label: {
                     Color.clear.frame(width: 34, height: 48)
@@ -277,6 +329,7 @@ struct LiquidDockHitOverlay: View {
 
                 Button {
                     Haptics.medium()
+                    physics.triggerTouchRipple(atStripPoint: CGPoint(x: dockLeft + width - 60, y: miniCY), energy: 1.0)
                     player.togglePlayPause()
                 } label: {
                     Color.clear.frame(width: 40, height: 48)
@@ -287,6 +340,7 @@ struct LiquidDockHitOverlay: View {
 
                 Button {
                     Haptics.light()
+                    physics.triggerTouchRipple(atStripPoint: CGPoint(x: dockLeft + width - 26, y: miniCY), energy: 0.95)
                     player.skipNext()
                 } label: {
                     Color.clear.frame(width: 32, height: 48)
@@ -303,6 +357,10 @@ struct LiquidDockHitOverlay: View {
 
     private func navbarHitTarget(dockWidth: CGFloat, trackWidth: CGFloat) -> some View {
         let tabW = max(1, trackWidth / CGFloat(tabs.count))
+        let stripH = LiquidLoupePhysics.stripHeight(safeAreaBottom: safeAreaBottom)
+        let bottomM = LiquidLoupePhysics.bottomMargin(safeAreaBottom: safeAreaBottom)
+        let navCY = stripH - bottomM - LiquidLoupePhysics.barHeight * 0.5
+        let trackLeft = (containerWidth - trackWidth) * 0.5
 
         return HStack(spacing: 0) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { idx, _ in
@@ -316,6 +374,7 @@ struct LiquidDockHitOverlay: View {
                     .accessibilityAction {
                         if tabs.indices.contains(idx) {
                             Haptics.selection()
+                            physics.triggerTabPop(idx)
                             selectedTab = tabs[idx]
                         }
                     }
@@ -329,16 +388,32 @@ struct LiquidDockHitOverlay: View {
                     state = true
                 }
                 .onChanged { value in
+                    let stripPt = CGPoint(
+                        x: trackLeft + value.location.x,
+                        y: navCY - LiquidLoupePhysics.trackHeight * 0.5 + value.location.y
+                    )
+                    if physics.touchRippleEnergy < 0.05 {
+                        physics.triggerTouchRipple(atStripPoint: stripPt, energy: 1.0)
+                    } else {
+                        physics.updateTouchRipplePosition(stripPt)
+                    }
                     physics.handleDragChanged(localX: value.location.x) { hoveredIdx in
                         Haptics.selection()
+                        physics.triggerTabPop(hoveredIdx)
                         if tabs.indices.contains(hoveredIdx) && selectedTab != tabs[hoveredIdx] {
                             selectedTab = tabs[hoveredIdx]
                         }
                     }
                 }
                 .onEnded { value in
+                    let stripPt = CGPoint(
+                        x: trackLeft + value.location.x,
+                        y: navCY - LiquidLoupePhysics.trackHeight * 0.5 + value.location.y
+                    )
+                    physics.triggerTouchRipple(atStripPoint: stripPt, energy: 0.85)
                     physics.handleDragEnded(localX: value.location.x) { targetIdx in
                         if tabs.indices.contains(targetIdx) {
+                            physics.triggerTabPop(targetIdx)
                             if selectedTab != tabs[targetIdx] {
                                 Haptics.selection()
                                 selectedTab = tabs[targetIdx]

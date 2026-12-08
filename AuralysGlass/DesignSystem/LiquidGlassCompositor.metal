@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-/// Strictly 16-byte aligned (6 x float4 = 96 bytes) shared uniform block between Swift and Metal.
+/// Strictly 16-byte aligned (7 x float4 = 112 bytes) shared uniform block between Swift and Metal.
 struct LiquidDockUniforms {
     float4 stripAndBlur;  // x: stripWidthPt, y: stripHeightPt, z: blurSigmaPt, w: hasMiniPlayer (0 or 1)
     float4 navRect;       // x: cx, y: cy, z: halfW, w: halfH (radius = halfH)
@@ -9,6 +9,7 @@ struct LiquidDockUniforms {
     float4 loupeGeom;     // x: cx, y: cy, z: scaleX, w: scaleY
     float4 opticsA;       // x: refraction, y: chromatic, z: bezelPercent, w: morph
     float4 opticsB;       // x: tintOpacity (0..1), y: saturation (e.g. 2.2), z: overLight (0 or 1), w: blurAxis (0=H, 1=V)
+    float4 touchRipple;   // x: touchX_pt, y: touchY_pt, z: rippleProgress (0..1), w: pressEnergy (0..1)
 };
 
 struct VertexOut {
@@ -243,6 +244,22 @@ fragment half4 dockBackdropAndCompositeFragment(
     // Composite Layer 2 (premultiplied SwiftUI icons, labels, resting pill, mini-player controls)
     // strictly inside the glass pills so nothing can ever bleed outside the capsules.
     if (pillMask > 0.01) {
+        // Interactive GPU Finger-Touch Liquid Ripple & Caustic Specular Sheen (0 cost at rest!)
+        float rippleEnergy = clamp(uniforms.touchRipple.w, 0.0, 1.0);
+        if (rippleEnergy > 0.002) {
+            float2 touchPt = uniforms.touchRipple.xy;
+            float prog = clamp(uniforms.touchRipple.z, 0.0, 1.0);
+            float dist = length(pt - touchPt);
+            float ringRadius = 12.0 + prog * 112.0;
+            float ringWidth = 22.0 + prog * 14.0;
+            float ringDist = abs(dist - ringRadius);
+            float ringWave = exp(-(ringDist * ringDist) / max(ringWidth * ringWidth * 0.45, 1.0));
+            float contactGlow = exp(-(dist * dist) / 1450.0) * (1.0 - prog * 0.55);
+            float caustic = (ringWave * 0.34 + contactGlow * 0.24) * rippleEnergy * (1.0 - prog * 0.65);
+            float3 prismTint = mix(float3(1.0, 1.0, 1.0), float3(0.45, 0.88, 1.0), clamp(ringWave * 0.65, 0.0, 1.0));
+            outRGB = clamp(outRGB + prismTint * caustic * pillMask, 0.0, 1.0);
+        }
+
         float4 fg = float4(foregroundTex.sample(linSampler, in.uv));
         float3 fgComposited = fg.rgb + outRGB * (1.0 - fg.a);
         outRGB = mix(outRGB, fgComposited, pillMask);

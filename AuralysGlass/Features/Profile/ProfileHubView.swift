@@ -51,7 +51,7 @@ struct ProfileHubView: View {
                         listenedToday: statsManager.listenedToday
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileGlassPressStyle(pressedScale: 0.97, cornerRadius: 18))
                 .padding(.horizontal, 16)
 
                 // Primary Metrolist Action Group (Matches Video Frame 00:02)
@@ -247,6 +247,6 @@ struct ProfileHubView: View {
             .padding(.vertical, 15)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileGlassPressStyle(pressedScale: 0.98, cornerRadius: 12))
     }
 }

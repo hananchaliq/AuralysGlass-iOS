@@ -60,9 +60,10 @@ final class WebKitAudioFallbackPlayer: NSObject, WKScriptMessageHandler, WKNavig
         webView?.evaluateJavaScript("window.__auroraBridge && window.__auroraBridge.play(\(desiredRate));", completionHandler: nil)
     }
 
-    func seek(to seconds: Double) {
+    func seek(to seconds: Double, resume: Bool = true) {
         guard seconds.isFinite && seconds >= 0 else { return }
-        webView?.evaluateJavaScript("window.__auroraBridge && window.__auroraBridge.seek(\(seconds));", completionHandler: nil)
+        let resumeFlag = resume ? "true" : "false"
+        webView?.evaluateJavaScript("window.__auroraBridge && window.__auroraBridge.seek(\(seconds), \(resumeFlag));", completionHandler: nil)
     }
 
     func setRate(_ rate: Float) {
@@ -104,6 +105,7 @@ final class WebKitAudioFallbackPlayer: NSObject, WKScriptMessageHandler, WKNavig
           window.__auroraInstalled = true;
           var targetRate = \(desiredRate);
           var lastEnded = false;
+          var userPaused = false;
 
           function mediaEl() {
             return document.querySelector('video') || document.querySelector('audio');
@@ -126,6 +128,7 @@ final class WebKitAudioFallbackPlayer: NSObject, WKScriptMessageHandler, WKNavig
             play: function(rate) {
               if (rate) targetRate = rate;
               lastEnded = false;
+              userPaused = false;
               var m = mediaEl();
               if (m) {
                 m.playbackRate = targetRate;
@@ -133,13 +136,21 @@ final class WebKitAudioFallbackPlayer: NSObject, WKScriptMessageHandler, WKNavig
               }
             },
             pause: function() {
+              userPaused = true;
               var m = mediaEl();
               if (m) m.pause();
             },
-            seek: function(sec) {
+            seek: function(sec, shouldResume) {
               lastEnded = false;
+              userPaused = !shouldResume;
               var m = mediaEl();
-              if (m && isFinite(sec)) m.currentTime = sec;
+              if (m && isFinite(sec)) {
+                m.currentTime = sec;
+                if (shouldResume) {
+                  m.playbackRate = targetRate;
+                  m.play().catch(function(){});
+                }
+              }
             },
             setRate: function(rate) {
               targetRate = rate || 1.0;
@@ -152,13 +163,13 @@ final class WebKitAudioFallbackPlayer: NSObject, WKScriptMessageHandler, WKNavig
             skipAnyAd();
             var m = mediaEl();
             if (!m) return;
-            if (m.paused && m.readyState >= 2 && m.currentTime === 0 && !lastEnded) {
+            if (!userPaused && m.paused && m.readyState >= 2 && m.currentTime === 0 && !lastEnded) {
               m.playbackRate = targetRate;
               m.play().catch(function(){});
             }
             var cur = isFinite(m.currentTime) ? m.currentTime : 0;
             var dur = isFinite(m.duration) ? m.duration : 0;
-            var playing = !m.paused && !m.ended && m.readyState >= 2;
+            var playing = !userPaused && !m.ended && (!m.paused || m.readyState < 2);
             if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.auroraAudio) {
               window.webkit.messageHandlers.auroraAudio.postMessage({
                 type: 'tick',
@@ -202,14 +213,13 @@ final class WebKitAudioFallbackPlayer: NSObject, WKScriptMessageHandler, WKNavig
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
-        guard let dict = message.body as? [String: Any],
-              let type = dict["type"] as? String else { return }
-        let cur = dict["currentTime"] as? Double ?? 0
-        let dur = dict["duration"] as? Double ?? 0
-        let playing = dict["playing"] as? Bool ?? false
-
-        Task { @MainActor [weak self] in
-            guard let self, self.activeVideoId != nil else { return }
+        MainActor.assumeIsolated {
+            guard let dict = message.body as? [String: Any],
+                  let type = dict["type"] as? String else { return }
+            let cur = dict["currentTime"] as? Double ?? 0
+            let dur = dict["duration"] as? Double ?? 0
+            let playing = dict["playing"] as? Bool ?? false
+            guard self.activeVideoId != nil else { return }
             if type == "ended" {
                 self.onEnded?()
             } else if type == "tick" {

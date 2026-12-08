@@ -25,7 +25,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Aurora membutuhkan izin penyimpanan foto agar kamu dapat menyimpan Poster &amp; Kartu Story Lirik ke galeri.</string>
+	<string>Aurora membutuhkan izin penyimpanan foto agar kamu dapat menyimpan Poster HD &amp; Video Musik ke galeri.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Aurora membutuhkan akses jaringan lokal untuk fitur Dengar Bersama (Listen Together) secara real-time.</string>
 	<key>NSBonjourServices</key>

@@ -328,7 +328,8 @@ struct SearchView: View {
                 ForEach(results.tracks) { track in
                     TrackRowView(track: track) {
                         isSearchFocused = false
-                        player.play(track: track, inQueue: results.tracks)
+                        // Seed purely from the chosen track so Smart Shuffle / Radio queues vibe-matched songs instead of raw search results!
+                        player.play(track: track, inQueue: nil, source: .search)
                     }
                 }
             }
