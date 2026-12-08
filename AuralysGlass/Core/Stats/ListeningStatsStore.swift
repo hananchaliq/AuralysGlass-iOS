@@ -88,6 +88,12 @@ actor ListeningStatsStorageActor {
         return blob
     }
 
+    func mergeCloudPayload(_ remote: AuroraCloudSync.PayloadV1) -> PersistedStatsBlob {
+        blob = AuroraCloudSync.merge(local: blob, remote: remote)
+        persist()
+        return blob
+    }
+
     func exportJSONData() -> Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -117,8 +123,12 @@ final class ListeningStatsManager {
     private(set) var streakDays: Int = 0
     private(set) var listenedToday: Bool = false
     private(set) var localPlaylists: [LocalPlaylist] = []
+    private(set) var lastCloudSyncDate: Date?
+    private(set) var isSyncingCloudVault = false
 
     private let storage = ListeningStatsStorageActor()
+    private var vaultPlaylistId: String?
+    var onLocalStatsMutated: (() -> Void)?
 
     var topTracks: [TrackPlayStat] {
         trackStats.sorted {
@@ -171,7 +181,46 @@ final class ListeningStatsManager {
         Task {
             let blob = await storage.recordPlay(track: track, listenedSeconds: estimated, dayKey: dayKey)
             apply(blob)
+            onLocalStatsMutated?()
         }
+    }
+
+    func syncWithCloudVault(session: YTMusicSession?) async {
+        guard let session, session.isValid, !isSyncingCloudVault else { return }
+        isSyncingCloudVault = true
+        defer { isSyncingCloudVault = false }
+
+        let pulled = await YTMusicClient.shared.readAuroraSyncVault(session: session)
+        if let pid = pulled.playlistId {
+            vaultPlaylistId = pid
+        }
+
+        var workingBlob = await storage.snapshot()
+        if let raw = pulled.rawBlob, let remote = AuroraCloudSync.decode(from: raw) {
+            workingBlob = await storage.mergeCloudPayload(remote)
+            apply(workingBlob)
+        }
+
+        let payload = AuroraCloudSync.buildPayload(from: workingBlob)
+        guard let encoded = AuroraCloudSync.encode(payload) else { return }
+        let pushed = await YTMusicClient.shared.writeAuroraSyncVault(
+            encodedBlob: encoded,
+            knownPlaylistId: vaultPlaylistId,
+            session: session
+        )
+        if pushed.ok {
+            if let pid = pushed.playlistId {
+                vaultPlaylistId = pid
+            }
+            lastCloudSyncDate = Date()
+        } else {
+            vaultPlaylistId = pushed.playlistId
+        }
+    }
+
+    func clearCloudSyncSessionState() {
+        vaultPlaylistId = nil
+        lastCloudSyncDate = nil
     }
 
     func createPlaylist(
@@ -197,6 +246,7 @@ final class ListeningStatsManager {
         )
         let blob = await storage.addLocalPlaylist(created)
         apply(blob)
+        onLocalStatsMutated?()
         return created
     }
 
@@ -218,12 +268,14 @@ final class ListeningStatsManager {
         )
         let blob = await storage.addLocalPlaylist(created)
         apply(blob)
+        onLocalStatsMutated?()
         return created
     }
 
     func addTrack(_ track: Track, to playlist: LocalPlaylist, session: YTMusicSession?) async {
         let blob = await storage.addTrack(track, toPlaylistID: playlist.id)
         apply(blob)
+        onLocalStatsMutated?()
         if let remoteId = playlist.remotePlaylistId, let session, session.isValid {
             try? await YTMusicClient.shared.addTrackToPlaylist(
                 playlistId: remoteId,
@@ -236,6 +288,7 @@ final class ListeningStatsManager {
     func deleteLocalPlaylist(id: String) async {
         let blob = await storage.deleteLocalPlaylist(id: id)
         apply(blob)
+        onLocalStatsMutated?()
     }
 
     func clearHistory() async {

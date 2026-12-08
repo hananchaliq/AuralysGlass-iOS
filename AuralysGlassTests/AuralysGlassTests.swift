@@ -446,26 +446,66 @@ final class AuroraTests: XCTestCase {
     }
 
     func testViralAuvalysPosterTemplatesAndEvenVideoDimensions() {
-        XCTAssertEqual(PosterTemplate.allCases.count, 12)
-        XCTAssertEqual(PosterTemplate.allCases.first, .auvalysCard)
+        XCTAssertEqual(PosterTemplate.allCases.count, 13)
+        XCTAssertEqual(PosterTemplate.allCases.first, .depthCollage)
         for aspect in LyricStoryAspect.allCases {
             XCTAssertEqual(Int(aspect.renderSize.width) % 2, 0)
             XCTAssertEqual(Int(aspect.renderSize.height) % 2, 0)
         }
+        let sampleTracks = (1...5).map { Track(id: "t\($0)", title: "Song \($0)", artist: "Artist \($0)") }
+        for n in 1...5 {
+            let cards = DepthCardItem.buildDefaults(tracks: Array(sampleTracks.prefix(n)), preset: .viralFloat)
+            XCTAssertEqual(cards.count, n)
+        }
     }
 
-    func testAuralysAudioEffectTemplatesAndSyncedLyricsFallback() {
+    func testAuralysAudioEffectTemplatesAndStrictLyricsValidation() {
         XCTAssertEqual(AudioEffectTemplate.allCases.count, 12)
         XCTAssertTrue(AudioEffectTemplate.audio8D.spatial8D)
         XCTAssertGreaterThan(AudioEffectTemplate.slowedReverb.reverbWet, 0.3)
         XCTAssertLessThan(AudioEffectTemplate.slowedReverb.rate, 0.9)
 
-        // Plain lyrics auto-distribute proportional timestamps so karaoke & tap-to-seek always work
-        let plain = LRCParser.plainLines(from: "Baris satu\nBaris dua\nBaris tiga\nBaris empat", trackDuration: 200)
-        XCTAssertEqual(plain.count, 4)
-        XCTAssertNotNil(plain.first?.timeSeconds)
-        XCTAssertNotNil(plain.last?.timeSeconds)
-        XCTAssertLessThan(plain[0].timeSeconds ?? 999, plain[3].timeSeconds ?? 0)
+        let syncedSample = "[00:10.00]Line 1\n[00:15.00]Line 2\n[00:20.00]Line 3\n[00:25.00]Line 4"
+        // Instrumentals must NEVER pass strict lyrics validation
+        XCTAssertTrue(LRCParser.isInstrumentalTrackTitle("bye (instrumental slowed)"))
+        XCTAssertFalse(
+            LRCParser.evaluateCandidate(
+                rawTitle: "bye (instrumental slowed)",
+                rawArtist: "Altare",
+                trackDuration: 205,
+                candidateTitle: "Bye",
+                candidateArtist: "Altare",
+                candidateDuration: 205,
+                candidateInstrumental: false,
+                syncedLyrics: syncedSample
+            ).valid
+        )
+        // Wrong artist/title rejected
+        XCTAssertFalse(
+            LRCParser.evaluateCandidate(
+                rawTitle: "Blinding Lights",
+                rawArtist: "The Weeknd",
+                trackDuration: 200,
+                candidateTitle: "Random Song",
+                candidateArtist: "Other Band",
+                candidateDuration: 200,
+                candidateInstrumental: false,
+                syncedLyrics: syncedSample
+            ).valid
+        )
+        // Exact match passes
+        XCTAssertTrue(
+            LRCParser.evaluateCandidate(
+                rawTitle: "Blinding Lights",
+                rawArtist: "The Weeknd",
+                trackDuration: 200,
+                candidateTitle: "Blinding Lights",
+                candidateArtist: "The Weeknd",
+                candidateDuration: 201,
+                candidateInstrumental: false,
+                syncedLyrics: syncedSample
+            ).valid
+        )
 
         // Slowed upload duration scaling stretches synced LRC timestamps proportionally
         let raw = [
@@ -474,6 +514,36 @@ final class AuroraTests: XCTestCase {
         ]
         let scaled = LRCParser.scaleSyncedLines(raw, lrcDuration: 180, trackDuration: 240)
         XCTAssertEqual(scaled[1].timeSeconds ?? 0, 133.33, accuracy: 0.2)
+    }
+
+    func testAuroraCloudSyncVaultEncodeDecodeAndConflictFreeMerge() {
+        let tA = Track(id: "a", title: "Song A", artist: "Artist A", durationSeconds: 200)
+        let tB = Track(id: "b", title: "Song B", artist: "Artist B", durationSeconds: 180)
+        let local = PersistedStatsBlob(
+            history: [],
+            trackStats: ["a": TrackPlayStat(track: tA, playCount: 3, totalSeconds: 600, lastPlayedAt: Date(timeIntervalSince1970: 1000))],
+            activeDayKeys: ["2026-12-06", "2026-12-07"],
+            localPlaylists: [LocalPlaylist(id: "pl1", title: "Chill", tracks: [tA], isSyncedWithYTMusic: false, remotePlaylistId: nil, createdAt: Date(timeIntervalSince1970: 100))]
+        )
+        let remoteBlob = PersistedStatsBlob(
+            history: [],
+            trackStats: [
+                "a": TrackPlayStat(track: tA, playCount: 8, totalSeconds: 1400, lastPlayedAt: Date(timeIntervalSince1970: 2000)),
+                "b": TrackPlayStat(track: tB, playCount: 2, totalSeconds: 360, lastPlayedAt: Date(timeIntervalSince1970: 2100))
+            ],
+            activeDayKeys: ["2026-12-05", "2026-12-07", "2026-12-08"],
+            localPlaylists: [LocalPlaylist(id: "pl2", title: "Night", tracks: [tB], isSyncedWithYTMusic: false, remotePlaylistId: nil, createdAt: Date(timeIntervalSince1970: 200))]
+        )
+        let payload = AuroraCloudSync.buildPayload(from: remoteBlob)
+        let encoded = AuroraCloudSync.encode(payload)
+        XCTAssertNotNil(encoded)
+        let decoded = AuroraCloudSync.decode(from: encoded ?? "")
+        XCTAssertNotNil(decoded)
+        let merged = AuroraCloudSync.merge(local: local, remote: decoded!)
+        XCTAssertEqual(merged.activeDayKeys.count, 4)
+        XCTAssertEqual(merged.trackStats["a"]?.playCount, 8)
+        XCTAssertEqual(merged.trackStats["b"]?.playCount, 2)
+        XCTAssertEqual(merged.localPlaylists.count, 2)
     }
 
     /// Live end-to-end verification on iOS Simulator: resolves Tulus - Teh Hijau (`5F28ye50-Kc`)

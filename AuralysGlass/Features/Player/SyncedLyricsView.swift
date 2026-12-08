@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Auvalys-grade Word-by-Word Karaoke Lyrics with 1-Tap Auto-Translation (`Asli` / `ID` / `EN`)
-/// and 1-Tap Story Poster Card creator.
+/// Apple Music-grade Synced Karaoke Lyrics with rock-solid auto-scroll, manual-scroll pause + "Ikuti lirik" pill,
+/// 1-Tap Auto-Translation (`Asli` / `ID` / `EN`), and clean matte typography (zero alay neon glow).
 struct SyncedLyricsView: View {
     let onOpenStoryCard: () -> Void
 
@@ -10,9 +10,11 @@ struct SyncedLyricsView: View {
     @State private var translationLanguage: LyricsTranslationLanguage = .off
     @State private var translations: [Int: String] = [:]
     @State private var isTranslating = false
+    @State private var userScrollPaused = false
+    @State private var resumeScrollTask: Task<Void, Never>?
 
     private var currentSyncedTime: Double {
-        player.currentTime + 0.15 + player.lyricsTimingOffsetSeconds
+        player.currentTime + 0.16 + player.lyricsTimingOffsetSeconds
     }
 
     private var activeLineIndex: Int? {
@@ -43,97 +45,135 @@ struct SyncedLyricsView: View {
                     ProgressView()
                         .tint(.white)
                         .scaleEffect(1.1)
-                    Text("Menyinkronkan lirik karaoke...")
+                    Text("Mencari lirik sinkron yang akurat...")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AuralysTheme.textSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let lyrics = player.currentLyrics, !lyrics.lines.isEmpty {
+            } else if let lyrics = player.currentLyrics, lyrics.isSynced, !lyrics.lines.isEmpty {
                 VStack(spacing: 0) {
-                    // Auvalys Lyrics Toolbar: Source + Auto-Translate + Create Story Poster
                     lyricsToolbar(lyrics: lyrics)
                         .padding(.horizontal, 20)
                         .padding(.bottom, 6)
 
                     ScrollViewReader { proxy in
-                        ScrollView(showsIndicators: false) {
-                            LazyVStack(alignment: .leading, spacing: 22) {
-                                ForEach(Array(lyrics.lines.enumerated()), id: \.element.id) { idx, line in
-                                    let isActive = lyrics.isSynced ? (idx == activeLineIndex) : true
-                                    let isPast = lyrics.isSynced && (activeLineIndex.map { idx < $0 } ?? false)
-                                    let nextLineTime = (idx + 1 < lyrics.lines.count) ? lyrics.lines[idx + 1].timeSeconds : nil
+                        ZStack(alignment: .bottomTrailing) {
+                            ScrollView(showsIndicators: false) {
+                                LazyVStack(alignment: .leading, spacing: 22) {
+                                    ForEach(Array(lyrics.lines.enumerated()), id: \.element.id) { idx, line in
+                                        let isActive = idx == activeLineIndex
+                                        let isPast = activeLineIndex.map { idx < $0 } ?? false
+                                        let nextLineTime = (idx + 1 < lyrics.lines.count) ? lyrics.lines[idx + 1].timeSeconds : nil
 
-                                    Button {
-                                        if let seekTime = line.timeSeconds {
-                                            Haptics.light()
-                                            player.seek(
-                                                to: max(0, seekTime - player.lyricsTimingOffsetSeconds),
-                                                forceResume: true
-                                            )
-                                        }
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            if isActive && lyrics.isSynced {
-                                                wordByWordKaraokeText(
-                                                    text: line.text,
-                                                    lineStart: line.timeSeconds ?? 0,
-                                                    lineEnd: nextLineTime ?? ((line.timeSeconds ?? 0) + 4.2)
+                                        Button {
+                                            if let seekTime = line.timeSeconds {
+                                                Haptics.light()
+                                                userScrollPaused = false
+                                                player.seek(
+                                                    to: max(0, seekTime - player.lyricsTimingOffsetSeconds),
+                                                    forceResume: true
                                                 )
-                                            } else {
-                                                Text(line.text)
-                                                    .font(.system(
-                                                        size: isActive ? 25 : 21,
-                                                        weight: isActive ? .bold : .semibold,
-                                                        design: .rounded
-                                                    ))
-                                                    .foregroundStyle(
-                                                        isActive
-                                                            ? Color.white
-                                                            : (isPast ? Color.white.opacity(0.30) : Color.white.opacity(0.46))
-                                                    )
                                             }
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                if isActive {
+                                                    wordByWordKaraokeText(
+                                                        text: line.text,
+                                                        lineStart: line.timeSeconds ?? 0,
+                                                        lineEnd: nextLineTime ?? ((line.timeSeconds ?? 0) + 4.2)
+                                                    )
+                                                } else {
+                                                    Text(line.text)
+                                                        .font(.system(
+                                                            size: 21,
+                                                            weight: .semibold,
+                                                            design: .default
+                                                        ))
+                                                        .tracking(-0.35)
+                                                        .foregroundStyle(
+                                                            isPast ? Color.white.opacity(0.28) : Color.white.opacity(0.46)
+                                                        )
+                                                }
 
-                                            if translationLanguage != .off,
-                                               let translated = translations[line.id] {
-                                                Text(translated)
-                                                    .font(.system(size: isActive ? 15.5 : 13.5, weight: .medium, design: .rounded))
-                                                    .foregroundStyle(
-                                                        isActive
-                                                            ? AuralysTheme.accentCyan.opacity(0.95)
-                                                            : Color.white.opacity(0.38)
-                                                    )
-                                                    .transition(.opacity)
+                                                if translationLanguage != .off,
+                                                   let translated = translations[line.id] {
+                                                    Text(translated)
+                                                        .font(.system(size: isActive ? 15 : 13.5, weight: .medium, design: .default))
+                                                        .foregroundStyle(
+                                                            isActive
+                                                                ? AuralysTheme.accentCyan.opacity(0.95)
+                                                                : Color.white.opacity(0.38)
+                                                        )
+                                                        .transition(.opacity)
+                                                }
                                             }
+                                            .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .scaleEffect(isActive ? 1.0 : 0.96, anchor: .leading)
+                                            .blur(radius: (!isActive && !isPast) ? 0.45 : 0)
+                                            .animation(AuralysTheme.lyricSpring, value: activeLineID)
                                         }
-                                        .multilineTextAlignment(.leading)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .scaleEffect(isActive ? 1.0 : 0.96, anchor: .leading)
-                                        .blur(radius: (lyrics.isSynced && !isActive && !isPast) ? 0.5 : 0)
-                                        .animation(AuralysTheme.lyricSpring, value: activeLineID)
+                                        .buttonStyle(.plain)
+                                        .id(line.id)
                                     }
-                                    .buttonStyle(.plain)
-                                    .id(line.id)
+                                }
+                                .padding(.horizontal, 24)
+                                .padding(.vertical, 48)
+                            }
+                            .simultaneousGesture(
+                                DragGesture(minimumDistance: 8).onChanged { _ in
+                                    pauseAutoScrollTemporarily()
+                                }
+                            )
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0.0),
+                                        .init(color: .black, location: 0.08),
+                                        .init(color: .black, location: 0.88),
+                                        .init(color: .clear, location: 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .onAppear {
+                                if let id = activeLineID {
+                                    proxy.scrollTo(id, anchor: .center)
                                 }
                             }
-                            .padding(.horizontal, 24)
-                            .padding(.vertical, 34)
-                        }
-                        .mask(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0.0),
-                                    .init(color: .black, location: 0.08),
-                                    .init(color: .black, location: 0.88),
-                                    .init(color: .clear, location: 1.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .onChange(of: activeLineID) { _, newID in
-                            guard let newID else { return }
-                            withAnimation(.easeInOut(duration: 0.36)) {
-                                proxy.scrollTo(newID, anchor: .center)
+                            .onChange(of: activeLineID) { _, newID in
+                                guard let newID, !userScrollPaused else { return }
+                                withAnimation(.easeInOut(duration: 0.34)) {
+                                    proxy.scrollTo(newID, anchor: .center)
+                                }
+                            }
+                            .onChange(of: player.currentTrack?.id) { _, _ in
+                                userScrollPaused = false
+                                resumeScrollTask?.cancel()
+                            }
+
+                            if userScrollPaused, let id = activeLineID {
+                                Button {
+                                    Haptics.light()
+                                    userScrollPaused = false
+                                    resumeScrollTask?.cancel()
+                                    withAnimation(.easeInOut(duration: 0.32)) {
+                                        proxy.scrollTo(id, anchor: .center)
+                                    }
+                                } label: {
+                                    Text("Ikuti lirik")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 7)
+                                        .background(Color.white, in: Capsule())
+                                        .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
+                                }
+                                .buttonStyle(TactileBounceButtonStyle())
+                                .padding(.trailing, 20)
+                                .padding(.bottom, 16)
+                                .transition(.scale.combined(with: .opacity))
                             }
                         }
                     }
@@ -141,15 +181,18 @@ struct SyncedLyricsView: View {
                 .task(id: "\(player.currentTrack?.id ?? "")_\(translationLanguage.rawValue)") {
                     await refreshTranslations(lyrics: lyrics)
                 }
+                .onDisappear {
+                    resumeScrollTask?.cancel()
+                }
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "quote.bubble")
                         .font(.system(size: 38, weight: .light))
                         .foregroundStyle(AuralysTheme.textTertiary)
-                    Text("Lirik belum tersedia untuk lagu ini")
-                        .font(.headline)
+                    Text("Lirik sinkron tidak tersedia")
+                        .font(.headline.weight(.bold))
                         .foregroundStyle(AuralysTheme.textPrimary)
-                    Text("Lagu instrumental, remix, atau rilis terbaru mungkin belum memiliki lirik sinkron.")
+                    Text("Aurora hanya menampilkan lirik dengan sinkronisasi akurat agar tidak salah atau meleset.")
                         .font(.subheadline)
                         .foregroundStyle(AuralysTheme.textSecondary)
                         .multilineTextAlignment(.center)
@@ -160,13 +203,24 @@ struct SyncedLyricsView: View {
         }
     }
 
-    // MARK: - Word-by-Word Karaoke Highlight Renderer
+    private func pauseAutoScrollTemporarily() {
+        userScrollPaused = true
+        resumeScrollTask?.cancel()
+        resumeScrollTask = Task {
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            if !Task.isCancelled {
+                userScrollPaused = false
+            }
+        }
+    }
+
+    // MARK: - Apple Music Matte Word-by-Word Karaoke Highlight
 
     private func wordByWordKaraokeText(text: String, lineStart: Double, lineEnd: Double) -> Text {
         let words = text.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
         guard words.count > 1 else {
             return Text(text)
-                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .font(.system(size: 26, weight: .bold, design: .default))
                 .foregroundColor(.white)
         }
 
@@ -186,28 +240,28 @@ struct SyncedLyricsView: View {
             if progress >= wordMidFrac {
                 color = .white
             } else if progress >= wordStartFrac {
-                color = AuralysTheme.accentCyan
+                color = Color.white.opacity(0.86)
             } else {
-                color = Color.white.opacity(0.45)
+                color = Color.white.opacity(0.38)
             }
 
             let suffix = (idx < words.count - 1) ? " " : ""
             combined = combined + Text(word + suffix)
-                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .font(.system(size: 26, weight: .bold, design: .default))
                 .foregroundColor(color)
         }
         return combined
     }
 
-    // MARK: - Toolbar (Auto-Translate + Story Poster)
+    // MARK: - Toolbar
 
     private func lyricsToolbar(lyrics: TrackLyrics) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 HStack(spacing: 5) {
-                    Image(systemName: lyrics.isSynced ? "sparkles" : "text.quote")
+                    Image(systemName: "sparkles")
                         .font(.caption2.weight(.bold))
-                    Text(lyrics.isSynced ? "Karaoke Per-Kata" : lyrics.source)
+                    Text("Lirik Sinkron")
                         .font(.caption2.weight(.bold))
                 }
                 .foregroundStyle(AuralysTheme.accentCyan)
@@ -215,7 +269,6 @@ struct SyncedLyricsView: View {
                 .padding(.vertical, 6)
                 .liquidGlass(.capsule)
 
-                // Cycle Auto-Translate: Asli -> Indonesia -> English
                 Button {
                     Haptics.selection()
                     let all = LyricsTranslationLanguage.allCases
@@ -239,18 +292,17 @@ struct SyncedLyricsView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(
-                        translationLanguage == .off ? Color.white.opacity(0.12) : AuralysTheme.accentCyan,
+                        translationLanguage == .off ? Color.white.opacity(0.12) : Color.white,
                         in: Capsule()
                     )
                 }
                 .buttonStyle(.plain)
 
-                // Create Aesthetic Lyric Story Card
                 Button {
                     Haptics.medium()
                     onOpenStoryCard()
                 } label: {
-                    Label("Poster Story", systemImage: "square.and.arrow.up")
+                    Label("Poster 3D", systemImage: "square.and.arrow.up")
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)

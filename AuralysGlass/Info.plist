@@ -24,8 +24,10 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Aurora membutuhkan akses Galeri Foto untuk memilih foto subjek dan menyimpan Live Photo 3D.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Aurora membutuhkan izin penyimpanan foto agar kamu dapat menyimpan Poster HD &amp; Video Musik ke galeri.</string>
+	<string>Aurora membutuhkan izin penyimpanan foto agar kamu dapat menyimpan Poster HD, Live Photo 3D &amp; Video Musik ke galeri.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Aurora membutuhkan akses jaringan lokal untuk fitur Dengar Bersama (Listen Together) secara real-time.</string>
 	<key>NSBonjourServices</key>

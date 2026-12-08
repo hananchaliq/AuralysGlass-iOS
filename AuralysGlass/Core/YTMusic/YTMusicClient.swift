@@ -259,6 +259,123 @@ final class YTMusicClient: Sendable {
             session: session
         )
         return InnerTubeParser.parseLibraryCollections(from: json)
+            .filter { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) != AuroraCloudSync.vaultPlaylistTitle }
+    }
+
+    // MARK: - Cross-Device 1-Account Sync Vault ("Aurora Sync Vault")
+
+    func readAuroraSyncVault(session: YTMusicSession?) async -> (playlistId: String?, rawBlob: String?) {
+        guard let session, session.isValid else { return (nil, nil) }
+        guard let libJson = try? await post(
+            endpoint: "browse",
+            body: ["browseId": "FEmusic_liked_playlists"],
+            session: session
+        ) else { return (nil, nil) }
+
+        let all = InnerTubeParser.parseLibraryCollections(from: libJson)
+        guard let vaultItem = all.first(where: {
+            $0.title.trimmingCharacters(in: .whitespacesAndNewlines) == AuroraCloudSync.vaultPlaylistTitle
+        }) else {
+            return (nil, nil)
+        }
+        let cleanId = vaultItem.browseId.hasPrefix("VL") ? String(vaultItem.browseId.dropFirst(2)) : vaultItem.browseId
+        let browseId = vaultItem.browseId.hasPrefix("VL") ? vaultItem.browseId : "VL\(vaultItem.browseId)"
+
+        guard let detailJson = try? await post(
+            endpoint: "browse",
+            body: ["browseId": browseId],
+            session: session
+        ) else {
+            return (cleanId, nil)
+        }
+
+        let foundBlob = Self.findSyncBlob(in: detailJson)
+        return (cleanId, foundBlob)
+    }
+
+    func writeAuroraSyncVault(
+        encodedBlob: String,
+        knownPlaylistId: String?,
+        session: YTMusicSession?
+    ) async -> (ok: Bool, playlistId: String?) {
+        guard let session, session.isValid else { return (false, knownPlaylistId) }
+        var targetId = knownPlaylistId
+        if targetId == nil {
+            let existing = await readAuroraSyncVault(session: session)
+            targetId = existing.playlistId
+        }
+
+        if let targetId {
+            let cleanId = targetId.hasPrefix("VL") ? String(targetId.dropFirst(2)) : targetId
+            do {
+                _ = try await post(
+                    endpoint: "browse/edit_playlist",
+                    body: [
+                        "playlistId": cleanId,
+                        "actions": [
+                            [
+                                "action": "ACTION_SET_PLAYLIST_DESCRIPTION",
+                                "playlistDescription": encodedBlob
+                            ]
+                        ]
+                    ],
+                    session: session
+                )
+                return (true, cleanId)
+            } catch {
+                // Self-heal stale playlist ID if remote Aurora Sync Vault was deleted externally
+                return (false, nil)
+            }
+        } else {
+            do {
+                let created = try await post(
+                    endpoint: "playlist/create",
+                    body: [
+                        "title": AuroraCloudSync.vaultPlaylistTitle,
+                        "description": encodedBlob,
+                        "privacyStatus": "PRIVATE"
+                    ],
+                    session: session
+                )
+                if let newId = created["playlistId"] as? String, !newId.isEmpty {
+                    return (true, newId)
+                }
+            } catch {
+                return (false, nil)
+            }
+            return (false, nil)
+        }
+    }
+
+    private static func findSyncBlob(in node: Any) -> String? {
+        var best: String?
+        func consider(_ candidate: String) {
+            guard candidate.contains(AuroraCloudSync.prefix) else { return }
+            if best == nil || candidate.count > (best?.count ?? 0) {
+                best = candidate
+            }
+        }
+        func walk(_ current: Any) {
+            if let str = current as? String {
+                consider(str)
+                return
+            }
+            if let arr = current as? [Any] {
+                for item in arr { walk(item) }
+                return
+            }
+            if let dict = current as? [String: Any] {
+                if let runs = dict["runs"] as? [[String: Any]] {
+                    let joined = runs.compactMap { $0["text"] as? String }.joined()
+                    consider(joined)
+                }
+                for value in dict.values {
+                    walk(value)
+                }
+            }
+        }
+        walk(node)
+        return best
     }
 
     func fetchLibraryAlbums(session: YTMusicSession?) async throws -> [MusicCollectionItem] {

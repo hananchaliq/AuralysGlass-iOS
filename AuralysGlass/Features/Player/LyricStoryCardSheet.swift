@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 
 enum PosterTemplate: String, CaseIterable, Identifiable {
+    case depthCollage = "Depth 3D AI"
     case auvalysCard = "Auvalys Card"
     case auroraFloat = "Aurora 3D"
     case auvalysFotolive = "Fotolive"
@@ -14,12 +15,13 @@ enum PosterTemplate: String, CaseIterable, Identifiable {
     case magazineCover = "Magazine"
     case musicReceipt = "Struk"
     case lockscreen26 = "Lockscreen"
-    case neonAurora = "Neon"
+    case neonAurora = "Studio Aura"
 
     var id: String { rawValue }
 
     var iconName: String {
         switch self {
+        case .depthCollage: return "square.3.layers.3d.top.filled"
         case .auvalysCard: return "play.rectangle.fill"
         case .auroraFloat: return "cube.transparent"
         case .auvalysFotolive: return "sparkles.rectangle.stack"
@@ -85,8 +87,9 @@ enum LyricStoryAspect: String, CaseIterable, Identifiable {
 }
 
 enum PosterExportFormat: String, CaseIterable, Identifiable {
-    case imagePNG = "Poster HD (PNG)"
-    case videoWithMusic = "Video + Musik (MP4)"
+    case livePhoto = "Live Photo"
+    case videoWithMusic = "Video + Musik"
+    case imagePNG = "PNG HD"
 
     var id: String { rawValue }
 }
@@ -110,10 +113,10 @@ struct LyricStoryCardSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedLineIDs: Set<Int> = []
-    @State private var template: PosterTemplate = .auvalysCard
+    @State private var template: PosterTemplate = .depthCollage
     @State private var cardTheme: PosterCardTheme = .auto
     @State private var aspect: LyricStoryAspect = .story9x16
-    @State private var exportFormat: PosterExportFormat = .videoWithMusic
+    @State private var exportFormat: PosterExportFormat = .livePhoto
     @State private var artworkImage: UIImage?
     @State private var customPhotoItem: PhotosPickerItem?
     @State private var customBackgroundImage: UIImage?
@@ -122,7 +125,7 @@ struct LyricStoryCardSheet: View {
     @State private var showPlayerControls = true
     @State private var showHeartIcon = true
     @State private var showAuroraWatermark = true
-    @State private var bgBlurRadius: Double = 24
+    @State private var bgBlurRadius: Double = 0
     @State private var customProgressRatio: Double = 0.42
     @State private var customTitleText: String = ""
     @State private var customArtistText: String = ""
@@ -130,6 +133,22 @@ struct LyricStoryCardSheet: View {
     @State private var cutoutTask: Task<Void, Never>?
     @State private var lastExportedVideoURL: URL?
     @State private var customQuote: String = ""
+
+    // Flagship 1-5 Song 3D Depth Collage + Emoji + Live Photo state
+    @State private var depthLayoutPreset: DepthLayoutPreset = .viralFloat
+    @State private var depthCards: [DepthCardItem] = []
+    @State private var depthArtworks: [String: UIImage] = [:]
+    @State private var emojiStickers: [PosterEmojiItem] = []
+    @State private var selectedDepthItemId: String?
+    @State private var liquidIntensity: Double = 0.78
+    @State private var glintIntensity: Double = 0.92
+    @State private var subjectDepthShadow: Double = 0.72
+    @State private var livePreviewPlaying: Bool = false
+    @State private var liveAnimPhase: Double = 0.0
+    @State private var livePreviewTask: Task<Void, Never>?
+    @State private var songSearchQuery: String = ""
+    @State private var songSearchResults: [Track] = []
+    @State private var exportSuccessNotice: String?
 
     @State private var clipStartSeconds: Double = 0
     @State private var clipDurationSeconds: Double = 12
@@ -187,7 +206,21 @@ struct LyricStoryCardSheet: View {
                         )
                         .shadow(color: .black.opacity(0.55), radius: 24, y: 12)
 
-                        if exportFormat == .videoWithMusic {
+                        if template == .depthCollage {
+                            Button {
+                                Haptics.selection()
+                                toggleLivePreview()
+                            } label: {
+                                Label(livePreviewPlaying ? "Live Aktif" : "Preview Live", systemImage: livePreviewPlaying ? "pause.circle.fill" : "livephoto")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color.white, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(10)
+                        } else if exportFormat == .videoWithMusic {
                             HStack(spacing: 5) {
                                 Image(systemName: "music.note")
                                     .font(.caption2.weight(.bold))
@@ -327,6 +360,11 @@ struct LyricStoryCardSheet: View {
                         }
                         .pickerStyle(.segmented)
 
+                        // Flagship Depth 3D AI Controls: 1-5 Song Picker + 3D Tilt & Liquid + Emoji Stickers
+                        if template == .depthCollage {
+                            depthCollageEditorControls
+                        }
+
                         // User Poster Customization Controls (Theme, Title/Artist, Blur, Progress, Toggles)
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Kustomisasi Kartu & Latar")
@@ -463,31 +501,43 @@ struct LyricStoryCardSheet: View {
                                     ProgressView()
                                         .tint(.black)
                                         .scaleEffect(0.85)
-                                    Text(exportFormat == .videoWithMusic ? "Merender Video + Musik (\(Int(exportProgress * 100))%)..." : "Merender Poster HD...")
+                                    Text(
+                                        exportFormat == .livePhoto
+                                            ? "Menyimpan Live Photo (\(Int(exportProgress * 100))%)..."
+                                            : (exportFormat == .videoWithMusic
+                                                ? "Merender Video + Musik (\(Int(exportProgress * 100))%)..."
+                                                : "Merender Poster HD...")
+                                    )
                                 } else {
-                                    Image(systemName: exportFormat == .videoWithMusic ? "film.stack" : "square.and.arrow.up")
-                                    Text(exportFormat == .videoWithMusic ? "Buat & Bagikan Video + Musik (TikTok/Story)" : "Simpan & Bagikan Poster HD (PNG)")
+                                    Image(systemName: exportFormat == .livePhoto ? "livephoto" : (exportFormat == .videoWithMusic ? "film.stack" : "square.and.arrow.up"))
+                                    Text(
+                                        exportFormat == .livePhoto
+                                            ? "Simpan Live Photo ke Galeri iOS"
+                                            : (exportFormat == .videoWithMusic
+                                                ? "Buat & Bagikan Video + Musik (MP4)"
+                                                : "Simpan & Bagikan Poster HD (PNG)")
+                                    )
                                 }
                             }
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.black)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
-                            .background(
-                                LinearGradient(
-                                    colors: [AuralysTheme.accentCyan, AuralysTheme.accentMint],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                ),
-                                in: Capsule()
-                            )
+                            .background(Color.white, in: Capsule())
                         }
                         .buttonStyle(TactileGlassPressStyle(pressedScale: 0.96, isCapsule: true))
                         .disabled(isExporting)
 
-                        if isExporting && exportFormat == .videoWithMusic {
+                        if isExporting && exportFormat != .imagePNG {
                             ProgressView(value: exportProgress)
-                                .tint(AuralysTheme.accentCyan)
+                                .tint(.white)
+                        }
+
+                        if let exportSuccessNotice {
+                            Label(exportSuccessNotice, systemImage: "checkmark.circle.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AuralysTheme.accentMint)
+                                .multilineTextAlignment(.center)
                         }
 
                         if let exportError {
@@ -585,6 +635,21 @@ struct LyricStoryCardSheet: View {
 
             if let url = track.highResArtworkURL {
                 artworkImage = await ImageCacheStore.shared.image(for: url, maxPixelSize: 800)
+                if let img = artworkImage {
+                    depthArtworks[track.id] = img
+                }
+            }
+            if depthCards.isEmpty {
+                var seed: [Track] = [track]
+                var seen: Set<String> = [track.id]
+                for cand in (player.queue + player.syncedLikedSongs + player.recentlyPlayed) {
+                    if seen.insert(cand.id).inserted {
+                        seed.append(cand)
+                        if seed.count >= 3 { break }
+                    }
+                }
+                depthCards = DepthCardItem.buildDefaults(tracks: seed, preset: depthLayoutPreset)
+                await preloadDepthArtworks()
             }
         }
         .onChange(of: maxClipStart) { _, newMax in
@@ -617,6 +682,7 @@ struct LyricStoryCardSheet: View {
         }
         .onDisappear {
             cutoutTask?.cancel()
+            livePreviewTask?.cancel()
             if let oldURL = lastExportedVideoURL {
                 try? FileManager.default.removeItem(at: oldURL)
                 lastExportedVideoURL = nil
@@ -631,7 +697,7 @@ struct LyricStoryCardSheet: View {
     // MARK: - HD PNG & Video + Music MP4 Export
 
     @MainActor
-    private func renderPosterUIImage() -> UIImage? {
+    private func renderPosterUIImage(animPhase: Double = 0, scaleMultiplier: CGFloat? = nil) -> UIImage? {
         let previewSize = aspect.previewSize
         let renderView = posterCanvas(
             track: track,
@@ -640,14 +706,15 @@ struct LyricStoryCardSheet: View {
             customBG: customBackgroundImage,
             subjectCutout: enableDepthCutout ? subjectCutoutImage : nil,
             template: template,
-            aspect: aspect
+            aspect: aspect,
+            animPhaseOverride: animPhase,
+            interactive: false
         )
         .frame(width: previewSize.width, height: previewSize.height)
         .clipped()
 
         let renderer = ImageRenderer(content: renderView)
-        // Render at canonical preview points scaled up cleanly to crisp 1080p HD (exact 1:1 with preview!)
-        renderer.scale = aspect.renderSize.width / previewSize.width
+        renderer.scale = scaleMultiplier ?? (aspect.renderSize.width / previewSize.width)
         return renderer.uiImage
     }
 
@@ -655,18 +722,43 @@ struct LyricStoryCardSheet: View {
     private func performExport() async {
         guard !isExporting else { return }
         exportError = nil
+        exportSuccessNotice = nil
         isExporting = true
         exportProgress = 0.05
         defer { isExporting = false }
 
-        guard let posterImage = renderPosterUIImage() else {
+        guard let stillImage = renderPosterUIImage(animPhase: 0) else {
             exportError = "Gagal merender poster."
             return
         }
 
         if exportFormat == .imagePNG {
             exportProgress = 1.0
-            sharePayload = ShareActivityPayload(items: [posterImage])
+            sharePayload = ShareActivityPayload(items: [stillImage])
+            return
+        }
+
+        if exportFormat == .livePhoto {
+            do {
+                let totalFrames = 48 // Crisp 2.0s @ 24fps Apple Live Photo (streamed 1 frame at a time!)
+                let liveScale: CGFloat = min(2.6, aspect.renderSize.width / aspect.previewSize.width)
+                try await PosterVideoExporter.saveGenuineLivePhotoToPhotos(
+                    stillImage: stillImage,
+                    frameCount: totalFrames,
+                    fps: 24,
+                    renderFrame: { idx in
+                        let phase = Double(idx) / Double(max(1, totalFrames - 1))
+                        return renderPosterUIImage(animPhase: phase, scaleMultiplier: liveScale)
+                    }
+                ) { p in
+                    Task { @MainActor in
+                        self.exportProgress = 0.08 + p * 0.92
+                    }
+                }
+                exportSuccessNotice = "Live Photo asli berhasil disimpan ke Galeri Foto iOS!"
+            } catch {
+                exportError = error.localizedDescription
+            }
             return
         }
 
@@ -675,25 +767,335 @@ struct LyricStoryCardSheet: View {
             lastExportedVideoURL = nil
         }
 
-        let localAudio = await downloadManager.localURL(for: track.id)
+        let targetTrack = depthCards.first?.track ?? track
+        let localAudio = await downloadManager.localURL(for: targetTrack.id)
         do {
-            let mp4URL = try await PosterVideoExporter.exportPosterVideoWithMusic(
-                posterImage: posterImage,
-                track: track,
-                clipStartSeconds: clipStartSeconds,
-                clipDurationSeconds: clipDurationSeconds,
-                localAudioURL: localAudio,
-                session: authManager.session,
-                quality: player.preferredQuality
-            ) { progress in
-                Task { @MainActor in
-                    self.exportProgress = progress
+            let mp4URL: URL
+            if template == .depthCollage {
+                let totalFrames = 72 // 3.0s @ 24fps streamed frame-by-frame to keep peak RAM low
+                let seqScale: CGFloat = min(2.8, aspect.renderSize.width / aspect.previewSize.width)
+                mp4URL = try await PosterVideoExporter.exportAnimatedFramesWithMusic(
+                    frameCount: totalFrames,
+                    fps: 24,
+                    track: targetTrack,
+                    clipStartSeconds: clipStartSeconds,
+                    localAudioURL: localAudio,
+                    session: authManager.session,
+                    quality: player.preferredQuality,
+                    renderFrame: { idx in
+                        let phase = Double(idx) / Double(max(1, totalFrames - 1))
+                        return renderPosterUIImage(animPhase: phase, scaleMultiplier: seqScale)
+                    }
+                ) { p in
+                    Task { @MainActor in
+                        self.exportProgress = 0.06 + p * 0.94
+                    }
+                }
+            } else {
+                mp4URL = try await PosterVideoExporter.exportPosterVideoWithMusic(
+                    posterImage: stillImage,
+                    track: targetTrack,
+                    clipStartSeconds: clipStartSeconds,
+                    clipDurationSeconds: clipDurationSeconds,
+                    localAudioURL: localAudio,
+                    session: authManager.session,
+                    quality: player.preferredQuality
+                ) { progress in
+                    Task { @MainActor in
+                        self.exportProgress = progress
+                    }
                 }
             }
             lastExportedVideoURL = mp4URL
             sharePayload = ShareActivityPayload(items: [mp4URL])
         } catch {
             exportError = error.localizedDescription
+        }
+    }
+
+    private func toggleLivePreview() {
+        livePreviewPlaying.toggle()
+        livePreviewTask?.cancel()
+        livePreviewTask = nil
+        if !livePreviewPlaying {
+            liveAnimPhase = 0
+            return
+        }
+        livePreviewTask = Task { @MainActor in
+            let start = Date()
+            while !Task.isCancelled && livePreviewPlaying {
+                let elapsed = Date().timeIntervalSince(start)
+                liveAnimPhase = elapsed.truncatingRemainder(dividingBy: 3.4) / 3.4
+                try? await Task.sleep(nanoseconds: 33_000_000)
+            }
+        }
+    }
+
+    private func preloadDepthArtworks() async {
+        for c in depthCards {
+            if depthArtworks[c.track.id] == nil, let url = c.track.highResArtworkURL {
+                if let img = await ImageCacheStore.shared.image(for: url, maxPixelSize: 600) {
+                    depthArtworks[c.track.id] = img
+                }
+            }
+        }
+    }
+
+    private var depthCandidateTracks: [Track] {
+        if !songSearchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
+            return songSearchResults
+        }
+        var out: [Track] = []
+        var seen = Set<String>()
+        for t in ([track] + player.queue + player.syncedLikedSongs + player.recentlyPlayed) {
+            if seen.insert(t.id).inserted { out.append(t) }
+        }
+        return Array(out.prefix(10))
+    }
+
+    private func toggleTrackInDepthCollage(_ candidate: Track) {
+        if depthCards.contains(where: { $0.track.id == candidate.id }) {
+            guard depthCards.count > 1 else { return }
+            let remaining = depthCards.filter { $0.track.id != candidate.id }.map(\.track)
+            depthCards = DepthCardItem.buildDefaults(tracks: remaining, preset: depthLayoutPreset)
+            return
+        }
+        guard depthCards.count < 5 else { return }
+        let nextTracks = depthCards.map(\.track) + [candidate]
+        depthCards = DepthCardItem.buildDefaults(tracks: nextTracks, preset: depthLayoutPreset)
+        Task { await preloadDepthArtworks() }
+    }
+
+    private func updateSelectedOrAllDepthCards(_ mutate: (inout DepthCardItem) -> Void) {
+        for idx in depthCards.indices {
+            if selectedDepthItemId == nil || depthCards[idx].id == selectedDepthItemId {
+                mutate(&depthCards[idx])
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var depthCollageEditorControls: some View {
+        let selectedCard = depthCards.first(where: { $0.id == selectedDepthItemId })
+        let refCard = selectedCard ?? depthCards.first
+        let emojiList = ["✨", "🔥", "🖤", "🎧", "💿", "🌙", "⚡", "🪽", "🦋", "💫", "🥀", "🎶", "👑", "💎", "🤍"]
+
+        VStack(alignment: .leading, spacing: 12) {
+            // 1. Smart 1-5 Layout Presets
+            HStack {
+                Text("Tata Letak 3D (\(depthCards.count)/5 Lagu)")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                if selectedDepthItemId != nil {
+                    Button("Atur Semua") { selectedDepthItemId = nil }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AuralysTheme.accentCyan)
+                }
+            }
+
+            HStack(spacing: 6) {
+                ForEach(DepthLayoutPreset.allCases) { preset in
+                    Button {
+                        Haptics.selection()
+                        depthLayoutPreset = preset
+                        depthCards = DepthCardItem.buildDefaults(tracks: depthCards.map(\.track), preset: preset)
+                    } label: {
+                        Text(preset.rawValue)
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(depthLayoutPreset == preset ? .black : .white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(depthLayoutPreset == preset ? Color.white : AuralysTheme.cardSurfaceElevated, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            // 2. Selected 1-5 Songs Chips + Quick Search
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(depthCards.enumerated()), id: \.element.id) { idx, c in
+                        let isSel = selectedDepthItemId == c.id
+                        HStack(spacing: 5) {
+                            Button {
+                                selectedDepthItemId = isSel ? nil : c.id
+                            } label: {
+                                Text("\(idx + 1). \(c.track.title)")
+                                    .font(.caption2.weight(.semibold))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: 110, alignment: .leading)
+                                    .foregroundStyle(.white)
+                            }
+                            .buttonStyle(.plain)
+                            if depthCards.count > 1 {
+                                Button {
+                                    toggleTrackInDepthCollage(c.track)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.white.opacity(0.6))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(isSel ? AuralysTheme.accentCyan.opacity(0.26) : AuralysTheme.cardSurfaceElevated, in: Capsule())
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(AuralysTheme.textTertiary)
+                TextField("Cari lagu untuk ditambahkan (1–5)...", text: $songSearchQuery)
+                    .font(.caption)
+                    .foregroundStyle(.white)
+                    .onSubmit {
+                        let q = songSearchQuery.trimmingCharacters(in: .whitespaces)
+                        guard !q.isEmpty else { return }
+                        Task {
+                            if let res = try? await YTMusicClient.shared.search(query: q, filter: .songs, session: authManager.session) {
+                                songSearchResults = Array(res.tracks.prefix(8))
+                            }
+                        }
+                    }
+            }
+            .padding(9)
+            .background(AuralysTheme.cardSurfaceElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(depthCandidateTracks) { cand in
+                        let added = depthCards.contains(where: { $0.track.id == cand.id })
+                        Button {
+                            Haptics.selection()
+                            toggleTrackInDepthCollage(cand)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: added ? "checkmark.circle.fill" : "plus.circle")
+                                    .foregroundStyle(added ? AuralysTheme.accentMint : .white.opacity(0.75))
+                                Text(cand.title)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: 115, alignment: .leading)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(added ? Color.white.opacity(0.14) : AuralysTheme.cardSurfaceElevated, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            // 3. 3D Tilt X/Y/Z, Scale, Liquid Glass & Glint Sliders
+            VStack(spacing: 6) {
+                depthSliderRow("Kemiringan 3D (Tilt Y)", value: Binding(
+                    get: { refCard?.tiltY ?? 0 },
+                    set: { v in updateSelectedOrAllDepthCards { $0.tiltY = v } }
+                ), range: -28...28, suffix: "°")
+
+                depthSliderRow("Kemiringan X", value: Binding(
+                    get: { refCard?.tiltX ?? 0 },
+                    set: { v in updateSelectedOrAllDepthCards { $0.tiltX = v } }
+                ), range: -24...24, suffix: "°")
+
+                depthSliderRow("Rotasi Z", value: Binding(
+                    get: { refCard?.rotateZ ?? 0 },
+                    set: { v in updateSelectedOrAllDepthCards { $0.rotateZ = v } }
+                ), range: -24...24, suffix: "°")
+
+                depthSliderRow("Skala Kartu", value: Binding(
+                    get: { (refCard?.scale ?? 1.0) * 100 },
+                    set: { v in updateSelectedOrAllDepthCards { $0.scale = v / 100.0 } }
+                ), range: 65...130, suffix: "%")
+
+                depthSliderRow("Liquid Glass", value: Binding(
+                    get: { liquidIntensity * 100 },
+                    set: { liquidIntensity = $0 / 100.0 }
+                ), range: 20...100, suffix: "%")
+
+                depthSliderRow("Kilau Glint Sudut", value: Binding(
+                    get: { glintIntensity * 100 },
+                    set: { glintIntensity = $0 / 100.0 }
+                ), range: 0...100, suffix: "%")
+
+                depthSliderRow("Bayangan Subjek", value: Binding(
+                    get: { subjectDepthShadow * 100 },
+                    set: { subjectDepthShadow = $0 / 100.0 }
+                ), range: 0...100, suffix: "%")
+            }
+
+            // 4. Emoji Sticker Picker
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Tambah Stiker Emoji (Geser bebas di kanvas)")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(AuralysTheme.textSecondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(emojiList, id: \.self) { em in
+                            Button {
+                                Haptics.light()
+                                let item = PosterEmojiItem(
+                                    id: "em_\(UUID().uuidString.prefix(6))",
+                                    emoji: em,
+                                    x: 0.36 + Double(emojiStickers.count % 3) * 0.15,
+                                    y: 0.28 + Double(emojiStickers.count % 2) * 0.22,
+                                    scale: 1.0,
+                                    rotation: Double((emojiStickers.count % 3) - 1) * 10,
+                                    inFrontOfSubject: true
+                                )
+                                emojiStickers.append(item)
+                                selectedDepthItemId = item.id
+                            } label: {
+                                Text(em)
+                                    .font(.title3)
+                                    .frame(width: 36, height: 36)
+                                    .background(AuralysTheme.cardSurfaceElevated, in: RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                if let emIdx = emojiStickers.firstIndex(where: { $0.id == selectedDepthItemId }) {
+                    HStack(spacing: 8) {
+                        Button(emojiStickers[emIdx].inFrontOfSubject ? "Depan Subjek" : "Belakang Subjek") {
+                            emojiStickers[emIdx].inFrontOfSubject.toggle()
+                        }
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(AuralysTheme.cardSurfaceElevated, in: Capsule())
+
+                        Button("Hapus Stiker \(emojiStickers[emIdx].emoji)") {
+                            emojiStickers.remove(at: emIdx)
+                            selectedDepthItemId = nil
+                        }
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(AuralysTheme.accentRose)
+                    }
+                }
+            }
+        }
+        .padding(13)
+        .background(AuralysTheme.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func depthSliderRow(_ label: String, value: Binding<Double>, range: ClosedRange<Double>, suffix: String) -> some View {
+        VStack(spacing: 2) {
+            HStack {
+                Text(label).font(.caption2).foregroundStyle(AuralysTheme.textSecondary)
+                Spacer()
+                Text("\(Int(value.wrappedValue.rounded()))\(suffix)")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.white)
+            }
+            Slider(value: value, in: range).tint(.white)
         }
     }
 
@@ -745,11 +1147,44 @@ struct LyricStoryCardSheet: View {
         customBG: UIImage?,
         subjectCutout: UIImage?,
         template: PosterTemplate,
-        aspect: LyricStoryAspect
+        aspect: LyricStoryAspect,
+        animPhaseOverride: Double? = nil,
+        interactive: Bool = true
     ) -> some View {
         ZStack(alignment: .bottomTrailing) {
             Group {
                 switch template {
+                case .depthCollage:
+                    DepthCollagePosterCanvas(
+                        aspect: aspect,
+                        customBG: customBG,
+                        subjectCutout: subjectCutout,
+                        cards: depthCards.isEmpty ? DepthCardItem.buildDefaults(tracks: [track], preset: depthLayoutPreset) : depthCards,
+                        emojis: emojiStickers,
+                        artworks: depthArtworks,
+                        cardTheme: cardTheme,
+                        bgBlur: bgBlurRadius,
+                        liquidIntensity: liquidIntensity,
+                        glintIntensity: glintIntensity,
+                        subjectDepthShadow: subjectDepthShadow,
+                        subjectPopOut: enableDepthCutout,
+                        animPhase: animPhaseOverride ?? liveAnimPhase,
+                        selectedItemId: selectedDepthItemId,
+                        interactive: interactive,
+                        onSelect: { selectedDepthItemId = $0 },
+                        onDragCard: { id, nx, ny in
+                            if let idx = depthCards.firstIndex(where: { $0.id == id }) {
+                                depthCards[idx].x = nx
+                                depthCards[idx].y = ny
+                            }
+                        },
+                        onDragEmoji: { id, nx, ny in
+                            if let idx = emojiStickers.firstIndex(where: { $0.id == id }) {
+                                emojiStickers[idx].x = nx
+                                emojiStickers[idx].y = ny
+                            }
+                        }
+                    )
                 case .auvalysCard:
                     auvalysPlayerCardTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG, tilted3D: false)
                 case .auroraFloat:
@@ -1741,7 +2176,7 @@ struct LyricStoryCardSheet: View {
     }
 }
 
-private struct AuroraTransparentWatermarkIcon: View {
+struct AuroraTransparentWatermarkIcon: View {
     let size: CGFloat
     var monochrome: Bool = false
 

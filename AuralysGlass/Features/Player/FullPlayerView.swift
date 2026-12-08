@@ -365,7 +365,7 @@ struct FullPlayerView: View {
             VStack(alignment: .leading, spacing: 4) {
                 MarqueeText(
                     text: track.title,
-                    font: .system(size: 22, weight: .bold, design: .rounded),
+                    font: .system(size: 22, weight: .bold, design: .default),
                     color: .white
                 )
                 .frame(height: 28)
@@ -439,20 +439,13 @@ struct FullPlayerView: View {
                         .frame(height: barHeight)
 
                     Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.white, AuralysTheme.accentCyan],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
+                        .fill(Color.white)
                         .frame(width: activeWidth, height: barHeight)
-                        .shadow(color: AuralysTheme.accentCyan.opacity(isDraggingScrubber ? 0.65 : 0.25), radius: isDraggingScrubber ? 10 : 4)
 
                     Circle()
                         .fill(Color.white)
                         .frame(width: knobSize, height: knobSize)
-                        .shadow(color: AuralysTheme.accentCyan.opacity(0.7), radius: 8)
+                        .shadow(color: Color.black.opacity(0.45), radius: 5, y: 2)
                         .offset(x: min(max(0, activeWidth - knobSize * 0.5), max(0, geo.size.width - knobSize)))
                         .opacity(isDraggingScrubber ? 1 : 0)
                 }
@@ -576,12 +569,6 @@ struct FullPlayerView: View {
             } label: {
                 ZStack {
                     Circle()
-                        .fill(Color.white.opacity(player.isPlaying ? 0.16 : 0.0))
-                        .frame(width: 84, height: 84)
-                        .blur(radius: 10)
-                        .animation(.easeInOut(duration: 0.45), value: player.isPlaying)
-
-                    Circle()
                         .fill(Color.white)
                         .frame(width: 72, height: 72)
 
@@ -597,7 +584,7 @@ struct FullPlayerView: View {
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .shadow(color: .white.opacity(player.isPlaying ? 0.28 : 0.16), radius: 16)
+                .shadow(color: .black.opacity(0.38), radius: 14, y: 6)
             }
             .buttonStyle(TactileBounceButtonStyle(pressedScale: 0.89))
             .accessibilityLabel(player.isPlaying ? "Jeda" : "Putar")

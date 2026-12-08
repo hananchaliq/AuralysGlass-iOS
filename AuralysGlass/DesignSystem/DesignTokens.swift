@@ -2,17 +2,18 @@ import SwiftUI
 import UIKit
 
 enum AuralysTheme {
-    // MARK: - Pure OLED Pitch-Black & Aurora Palette (Matches Reference Screenshot)
-    static let obsidianBase = Color(red: 0.020, green: 0.022, blue: 0.030)
-    static let cardSurface = Color(red: 0.095, green: 0.098, blue: 0.118)
-    static let cardSurfaceElevated = Color(red: 0.130, green: 0.134, blue: 0.160)
-    static let deepSurface = Color(red: 0.075, green: 0.080, blue: 0.105)
+    // MARK: - Matte Obsidian & Official Icon-Derived Brand Palette (ZERO alay neon glow)
+    static let obsidianBase = Color(red: 0.031, green: 0.035, blue: 0.047)
+    static let cardSurface = Color(red: 0.082, green: 0.086, blue: 0.110)
+    static let cardSurfaceElevated = Color(red: 0.118, green: 0.125, blue: 0.157)
+    static let deepSurface = Color(red: 0.055, green: 0.060, blue: 0.078)
     static let hairlineBorder = Color.white.opacity(0.08)
 
-    static let accentCyan = Color(red: 0.42, green: 0.86, blue: 1.00)
-    static let accentIndigo = Color(red: 0.56, green: 0.46, blue: 1.00)
-    static let accentRose = Color(red: 1.00, green: 0.34, blue: 0.54)
-    static let accentMint = Color(red: 0.28, green: 0.92, blue: 0.68)
+    // Strictly derived from Aurora icon.png (#4CC9F0, #4BE3AC, #7B6EF6, #FA2D55)
+    static let accentCyan = Color(red: 0.298, green: 0.788, blue: 0.941)
+    static let accentIndigo = Color(red: 0.482, green: 0.431, blue: 0.965)
+    static let accentRose = Color(red: 0.980, green: 0.176, blue: 0.333)
+    static let accentMint = Color(red: 0.294, green: 0.890, blue: 0.675)
     static let streakFlame = Color(red: 1.00, green: 0.44, blue: 0.22)
 
     static let textPrimary = Color.white

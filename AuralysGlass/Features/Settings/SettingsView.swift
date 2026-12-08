@@ -207,19 +207,19 @@ struct SettingsView: View {
                         HStack {
                             Text("Aplikasi")
                             Spacer()
-                            Text("Aurora v1.1.0 (iOS • Liquid Glass)")
+                            Text("Aurora v1.2.0 (iOS • Liquid Glass)")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                         HStack {
                             Text("Core Engine")
                             Spacer()
-                            Text("Smart Shuffle ✨ • 8D/Reverb DSP • Living Karaoke")
+                            Text("Smart Shuffle ✨ • 3-Device Sync • Strict Lyrics")
                                 .foregroundStyle(AuralysTheme.accentMint)
                         }
                         HStack {
                             Text("Fitur Kreatif")
                             Spacer()
-                            Text("12 Poster Auvalys/Aurora • 12 Audio FX • Chord")
+                            Text("Depth 3D AI (1–5 Lagu + Live Photo) + 12 Poster")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                     }

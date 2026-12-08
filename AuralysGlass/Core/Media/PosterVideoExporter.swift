@@ -1,13 +1,19 @@
 import AVFoundation
 import CoreGraphics
 import CoreImage
+import CoreMedia
+import CoreVideo
 import Foundation
+import ImageIO
+import Photos
 import UIKit
+import UniformTypeIdentifiers
 import Vision
 
 enum PosterExportError: LocalizedError {
     case invalidPosterImage
     case audioUnavailable
+    case photoLibraryDenied
     case videoWriterFailed(String)
     case exportFailed(String)
 
@@ -17,6 +23,8 @@ enum PosterExportError: LocalizedError {
             return "Gagal merender gambar poster."
         case .audioUnavailable:
             return "Stream musik tidak dapat diunduh untuk video. Unduh lagu offline dulu atau pilih format Poster HD (PNG)."
+        case .photoLibraryDenied:
+            return "Izin Galeri Foto ditolak. Aktifkan akses Foto di Pengaturan iOS untuk menyimpan Live Photo."
         case .videoWriterFailed(let detail):
             return "Gagal membuat video poster: \(detail)"
         case .exportFailed(let detail):
@@ -466,5 +474,337 @@ enum PosterVideoExporter {
             }
             return outputURL
         }
+    }
+
+    // MARK: - Genuine Apple Live Photo Export (Paired JPEG + Timed-Metadata MOV via PHPhotoLibrary)
+
+    static func saveGenuineLivePhotoToPhotos(
+        stillImage: UIImage,
+        frameCount: Int,
+        fps: Int32 = 24,
+        renderFrame: @escaping @MainActor (Int) -> UIImage?,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            throw PosterExportError.photoLibraryDenied
+        }
+        guard let stillCG = normalizedCGImage(from: stillImage), frameCount > 0 else {
+            throw PosterExportError.invalidPosterImage
+        }
+
+        let assetIdentifier = UUID().uuidString
+        let jpgURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aurora_live_\(assetIdentifier).jpg")
+        let movURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aurora_live_\(assetIdentifier).mov")
+        defer {
+            try? FileManager.default.removeItem(at: jpgURL)
+            try? FileManager.default.removeItem(at: movURL)
+        }
+
+        onProgress(0.12)
+        try writeLivePhotoJPEG(cgImage: stillCG, assetIdentifier: assetIdentifier, to: jpgURL)
+        onProgress(0.22)
+
+        let firstImg = await renderFrame(0)
+        guard let firstCG = firstImg.flatMap({ normalizedCGImage(from: $0) }) else {
+            throw PosterExportError.invalidPosterImage
+        }
+
+        try await writeAnimatedFramesVideo(
+            frameCount: frameCount,
+            width: max(540, (firstCG.width / 2) * 2),
+            height: max(540, (firstCG.height / 2) * 2),
+            fps: fps,
+            fileType: .mov,
+            livePhotoAssetId: assetIdentifier,
+            to: movURL,
+            nextFrame: { idx in
+                if idx == 0 { return firstCG }
+                let img = await renderFrame(idx)
+                return img.flatMap { normalizedCGImage(from: $0) }
+            }
+        ) { frac in
+            onProgress(0.24 + frac * 0.66)
+        }
+
+        onProgress(0.92)
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            let photoOpts = PHAssetResourceCreationOptions()
+            photoOpts.shouldMoveFile = false
+            let videoOpts = PHAssetResourceCreationOptions()
+            videoOpts.shouldMoveFile = false
+            request.addResource(with: .photo, fileURL: jpgURL, options: photoOpts)
+            request.addResource(with: .pairedVideo, fileURL: movURL, options: videoOpts)
+        }
+        onProgress(1.0)
+    }
+
+    /// Exports an animated 3D Depth Collage frame sequence (cards floating behind cutout + twinkling glints)
+    /// rendered lazily one frame at a time to keep RAM footprint low, muxed with the real trimmed song audio clip (`.mp4`).
+    static func exportAnimatedFramesWithMusic(
+        frameCount: Int,
+        fps: Int32 = 24,
+        track: Track,
+        clipStartSeconds: Double,
+        localAudioURL: URL?,
+        session: YTMusicSession?,
+        quality: AudioQuality,
+        renderFrame: @escaping @MainActor (Int) -> UIImage?,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        guard frameCount > 0 else { throw PosterExportError.invalidPosterImage }
+        let firstImg = await renderFrame(0)
+        guard let firstCG = firstImg.flatMap({ normalizedCGImage(from: $0) }) else {
+            throw PosterExportError.invalidPosterImage
+        }
+
+        onProgress(0.06)
+        let audioTask = Task<URL?, Never> {
+            await resolveLocalAudioFile(
+                track: track,
+                existingLocalURL: localAudioURL,
+                session: session,
+                quality: quality
+            )
+        }
+
+        let silentURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aurora_3d_seq_\(UUID().uuidString).mp4")
+        do {
+            try await writeAnimatedFramesVideo(
+                frameCount: frameCount,
+                width: max(540, (firstCG.width / 2) * 2),
+                height: max(540, (firstCG.height / 2) * 2),
+                fps: fps,
+                fileType: .mp4,
+                livePhotoAssetId: nil,
+                to: silentURL,
+                nextFrame: { idx in
+                    if idx == 0 { return firstCG }
+                    let img = await renderFrame(idx)
+                    return img.flatMap { normalizedCGImage(from: $0) }
+                }
+            ) { frac in
+                onProgress(0.08 + frac * 0.64)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: silentURL)
+            audioTask.cancel()
+            if localAudioURL == nil, let tempAudio = await audioTask.value {
+                try? FileManager.default.removeItem(at: tempAudio)
+            }
+            throw error
+        }
+
+        let audioResult = await audioTask.value
+        let shouldDeleteTempAudio = (localAudioURL == nil)
+        defer {
+            try? FileManager.default.removeItem(at: silentURL)
+            if shouldDeleteTempAudio, let tempAudio = audioResult {
+                try? FileManager.default.removeItem(at: tempAudio)
+            }
+        }
+
+        onProgress(0.76)
+        guard let audioURL = audioResult else {
+            throw PosterExportError.audioUnavailable
+        }
+
+        let totalDur = Double(frameCount) / Double(max(1, fps))
+        let finalURL = try await muxVideoAndAudio(
+            videoURL: silentURL,
+            audioURL: audioURL,
+            audioStartSeconds: max(0, clipStartSeconds),
+            durationSeconds: totalDur,
+            trackTitle: track.title
+        )
+        onProgress(1.0)
+        return finalURL
+    }
+
+    private static func writeLivePhotoJPEG(
+        cgImage: CGImage,
+        assetIdentifier: String,
+        to url: URL
+    ) throws {
+        guard let dest = CGImageDestinationCreateWithURL(
+            url as CFURL,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else {
+            throw PosterExportError.videoWriterFailed("Gagal membuat file JPEG Live Photo.")
+        }
+        let metadata: [String: Any] = [
+            kCGImageDestinationLossyCompressionQuality as String: 0.94,
+            kCGImagePropertyMakerAppleDictionary as String: [
+                "17": assetIdentifier
+            ]
+        ]
+        CGImageDestinationAddImage(dest, cgImage, metadata as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else {
+            throw PosterExportError.videoWriterFailed("Gagal menulis metadata Apple Live Photo.")
+        }
+    }
+
+    private static func writeAnimatedFramesVideo(
+        frameCount: Int,
+        width: Int,
+        height: Int,
+        fps: Int32,
+        fileType: AVFileType,
+        livePhotoAssetId: String?,
+        to outputURL: URL,
+        nextFrame: @escaping @Sendable (Int) async -> CGImage?,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        try await Task.detached(priority: .userInitiated) { () throws in
+            try? FileManager.default.removeItem(at: outputURL)
+            guard frameCount > 0 else { throw PosterExportError.invalidPosterImage }
+
+            let writer = try AVAssetWriter(outputURL: outputURL, fileType: fileType)
+            if let assetId = livePhotoAssetId {
+                let contentItem = AVMutableMetadataItem()
+                contentItem.key = "com.apple.quicktime.content.identifier" as NSString
+                contentItem.keySpace = .quickTimeMetadata
+                contentItem.value = assetId as NSString
+                contentItem.dataType = kCMMetadataBaseDataType_UTF8 as String
+                writer.metadata = [contentItem]
+            }
+
+            let videoSettings: [String: Any] = [
+                AVVideoCodecKey: AVVideoCodecType.h264,
+                AVVideoWidthKey: width,
+                AVVideoHeightKey: height,
+                AVVideoCompressionPropertiesKey: [
+                    AVVideoAverageBitRateKey: 5_400_000,
+                    AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
+                ]
+            ]
+            let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+            videoInput.expectsMediaDataInRealTime = false
+
+            let pixelAttrs: [String: Any] = [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: width,
+                kCVPixelBufferHeightKey as String: height,
+                kCVPixelBufferCGImageCompatibilityKey as String: true,
+                kCVPixelBufferCGBitmapContextCompatibilityKey as String: true
+            ]
+            let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+                assetWriterInput: videoInput,
+                sourcePixelBufferAttributes: pixelAttrs
+            )
+            guard writer.canAdd(videoInput) else {
+                throw PosterExportError.videoWriterFailed("Track video gagal ditambahkan.")
+            }
+            writer.add(videoInput)
+
+            var metadataInput: AVAssetWriterInput?
+            var metadataAdaptor: AVAssetWriterInputMetadataAdaptor?
+            if livePhotoAssetId != nil {
+                let spec: [String: Any] = [
+                    kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier as String: "mdta/com.apple.quicktime.still-image-time",
+                    kCMMetadataFormatDescriptionMetadataSpecificationKey_DataType as String: kCMMetadataBaseDataType_SInt8 as String
+                ]
+                var desc: CMFormatDescription?
+                let metaStatus = CMMetadataFormatDescriptionCreateWithMetadataSpecifications(
+                    allocator: kCFAllocatorDefault,
+                    metadataType: kCMMetadataFormatType_Boxed,
+                    metadataSpecifications: [spec] as CFArray,
+                    formatDescriptionOut: &desc
+                )
+                if metaStatus == noErr, let desc {
+                    let mInput = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: desc)
+                    mInput.expectsMediaDataInRealTime = false
+                    if writer.canAdd(mInput) {
+                        let mAdaptor = AVAssetWriterInputMetadataAdaptor(assetWriterInput: mInput)
+                        writer.add(mInput)
+                        metadataInput = mInput
+                        metadataAdaptor = mAdaptor
+                    }
+                }
+            }
+
+            guard writer.startWriting() else {
+                throw PosterExportError.videoWriterFailed(writer.error?.localizedDescription ?? "startWriting gagal")
+            }
+            writer.startSession(atSourceTime: .zero)
+
+            if let metadataAdaptor {
+                let stillItem = AVMutableMetadataItem()
+                stillItem.key = "com.apple.quicktime.still-image-time" as NSString
+                stillItem.keySpace = .quickTimeMetadata
+                stillItem.value = NSNumber(value: Int8(0))
+                stillItem.dataType = kCMMetadataBaseDataType_SInt8 as String
+                let group = AVTimedMetadataGroup(
+                    items: [stillItem],
+                    timeRange: CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: fps))
+                )
+                _ = metadataAdaptor.append(group)
+                metadataInput?.markAsFinished()
+            }
+
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+            let drawRect = CGRect(x: 0, y: 0, width: width, height: height)
+
+            for idx in 0..<frameCount {
+                guard let frameCG = await nextFrame(idx) else { continue }
+                while !videoInput.isReadyForMoreMediaData {
+                    if Task.isCancelled {
+                        writer.cancelWriting()
+                        throw CancellationError()
+                    }
+                    guard writer.status == .writing else {
+                        throw PosterExportError.videoWriterFailed(writer.error?.localizedDescription ?? "Encoder berhenti.")
+                    }
+                    try await Task.sleep(nanoseconds: 4_000_000)
+                }
+                let ok: Bool = try autoreleasepool {
+                    guard let pool = adaptor.pixelBufferPool else {
+                        throw PosterExportError.videoWriterFailed("Pixel buffer pool unavailable.")
+                    }
+                    var pbOut: CVPixelBuffer?
+                    guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pbOut) == kCVReturnSuccess,
+                          let pixelBuffer = pbOut else {
+                        throw PosterExportError.videoWriterFailed("Gagal membuat pixel buffer.")
+                    }
+                    CVPixelBufferLockBaseAddress(pixelBuffer, [])
+                    defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+                    if let base = CVPixelBufferGetBaseAddress(pixelBuffer),
+                       let ctx = CGContext(
+                            data: base,
+                            width: width,
+                            height: height,
+                            bitsPerComponent: 8,
+                            bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer),
+                            space: colorSpace,
+                            bitmapInfo: bitmapInfo
+                       ) {
+                        ctx.interpolationQuality = .high
+                        ctx.draw(frameCG, in: drawRect)
+                    }
+                    return adaptor.append(pixelBuffer, withPresentationTime: CMTime(value: CMTimeValue(idx), timescale: fps))
+                }
+                if !ok {
+                    throw PosterExportError.videoWriterFailed(writer.error?.localizedDescription ?? "append frame gagal")
+                }
+                if idx % 6 == 0 || idx == frameCount - 1 {
+                    onProgress(Double(idx + 1) / Double(max(1, frameCount)))
+                }
+            }
+
+            videoInput.markAsFinished()
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                writer.finishWriting { cont.resume() }
+            }
+            if writer.status != .completed {
+                throw PosterExportError.videoWriterFailed(writer.error?.localizedDescription ?? "finishWriting gagal")
+            }
+        }.value
     }
 }

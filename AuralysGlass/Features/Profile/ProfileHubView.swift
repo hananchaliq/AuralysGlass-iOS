@@ -117,12 +117,42 @@ struct ProfileHubView: View {
                                 Text(authManager.isSignedIn ? authManager.displayName : "Masuk YouTube Music")
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(.white)
-                                Text("Sinkronkan lagu disukai, pustaka, dan playlist")
+                                if authManager.isSignedIn {
+                                    Text(
+                                        statsManager.isSyncingCloudVault
+                                            ? "Menyinkronkan 3 perangkat..."
+                                            : (statsManager.lastCloudSyncDate != nil
+                                                ? "Tersinkron di Windows, iOS & Android"
+                                                : "Streak, Statistik & Playlist lintas perangkat aktif")
+                                    )
                                     .font(.caption)
                                     .foregroundStyle(AuralysTheme.textSecondary)
                                     .lineLimit(2)
+                                } else {
+                                    Text("Masuk untuk sinkronisasi 1 akun di Windows, iOS & Android")
+                                        .font(.caption)
+                                        .foregroundStyle(AuralysTheme.textSecondary)
+                                        .lineLimit(2)
+                                }
                             }
                             Spacer()
+                            if authManager.isSignedIn {
+                                Button {
+                                    Haptics.light()
+                                    Task {
+                                        await player.syncYTMusicAccountData()
+                                        await statsManager.syncWithCloudVault(session: authManager.session)
+                                    }
+                                } label: {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .padding(8)
+                                        .background(AuralysTheme.cardSurfaceElevated, in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(statsManager.isSyncingCloudVault)
+                            }
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 14)

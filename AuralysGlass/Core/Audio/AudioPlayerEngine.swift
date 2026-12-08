@@ -162,6 +162,7 @@ final class AudioPlayerEngine {
     private var lyricsTask: Task<Void, Never>?
     private var prewarmTask: Task<Void, Never>?
     private var activeSyncTask: Task<Void, Never>?
+    private var cloudSyncDebounceTask: Task<Void, Never>?
     private var userRequestedPause = false
 
     // Instant Zero-Gap pre-buffered next track
@@ -257,6 +258,15 @@ final class AudioPlayerEngine {
         self.authManager = authManager
         self.downloadManager = downloadManager
         self.statsManager = statsManager
+        statsManager.onLocalStatsMutated = { [weak self] in
+            guard let self, self.autoSyncAccount, self.authManager?.session?.isValid == true else { return }
+            self.cloudSyncDebounceTask?.cancel()
+            self.cloudSyncDebounceTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                guard !Task.isCancelled, let self, self.autoSyncAccount else { return }
+                await self.statsManager?.syncWithCloudVault(session: self.authManager?.session)
+            }
+        }
     }
 
     // MARK: - Full YouTube Music Account Sync (History + Liked + Playlists + Albums)
@@ -308,6 +318,7 @@ final class AudioPlayerEngine {
             if !albums.isEmpty {
                 self.syncedAlbums = albums
             }
+            await self.statsManager?.syncWithCloudVault(session: session)
         }
         activeSyncTask = task
         await task.value
@@ -316,6 +327,7 @@ final class AudioPlayerEngine {
     func clearSyncedAccountData() {
         activeSyncTask?.cancel()
         activeSyncTask = nil
+        statsManager?.clearCloudSyncSessionState()
         ytMusicHistory = []
         syncedLikedSongs = []
         syncedPlaylists = []
