@@ -691,7 +691,7 @@ struct FullPlayerView: View {
                 } label: {
                     Image(systemName: "slider.vertical.3")
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle((player.playbackRate != 1.0 || player.eqPreset != .flat) ? AuralysTheme.accentCyan : .white.opacity(0.88))
+                        .foregroundStyle((player.playbackRate != 1.0 || player.eqPreset != .flat || player.spatial8DEnabled || player.reverbWet > 0.01 || player.toneFilterMode != .off) ? AuralysTheme.accentCyan : .white.opacity(0.88))
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
                 }

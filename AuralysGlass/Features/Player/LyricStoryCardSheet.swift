@@ -3,12 +3,16 @@ import SwiftUI
 import UIKit
 
 enum PosterTemplate: String, CaseIterable, Identifiable {
+    case auvalysCard = "Auvalys Card"
+    case auroraFloat = "Aurora 3D"
     case auvalysFotolive = "Fotolive"
+    case lyricCinema = "Lyric Cinema"
     case vinylRecord = "Vinyl"
-    case polaroidTape = "Polaroid"
-    case musicReceipt = "Struk"
     case cdJewelCase = "CD Y2K"
+    case cassetteTape = "Cassette"
+    case polaroidTape = "Polaroid"
     case magazineCover = "Magazine"
+    case musicReceipt = "Struk"
     case lockscreen26 = "Lockscreen"
     case neonAurora = "Neon"
 
@@ -16,21 +20,48 @@ enum PosterTemplate: String, CaseIterable, Identifiable {
 
     var iconName: String {
         switch self {
+        case .auvalysCard: return "play.rectangle.fill"
+        case .auroraFloat: return "cube.transparent"
         case .auvalysFotolive: return "sparkles.rectangle.stack"
+        case .lyricCinema: return "quote.bubble"
         case .vinylRecord: return "record.circle"
-        case .polaroidTape: return "photo.artframe"
-        case .musicReceipt: return "doc.text"
         case .cdJewelCase: return "opticaldisc"
+        case .cassetteTape: return "recordingtape"
+        case .polaroidTape: return "photo.artframe"
         case .magazineCover: return "newspaper"
+        case .musicReceipt: return "doc.text"
         case .lockscreen26: return "iphone"
         case .neonAurora: return "waveform.path.ecg"
         }
     }
 }
 
+enum PosterCardTheme: String, CaseIterable, Identifiable {
+    case auto = "Auto"
+    case mocha = "Mocha"
+    case obsidian = "Obsidian"
+    case midnight = "Midnight"
+    case forest = "Forest"
+    case velvet = "Velvet"
+
+    var id: String { rawValue }
+
+    var fillColor: Color {
+        switch self {
+        case .auto: return Color(red: 0.24, green: 0.20, blue: 0.20).opacity(0.76)
+        case .mocha: return Color(red: 0.34, green: 0.24, blue: 0.23).opacity(0.80)
+        case .obsidian: return Color(red: 0.09, green: 0.10, blue: 0.13).opacity(0.84)
+        case .midnight: return Color(red: 0.11, green: 0.16, blue: 0.29).opacity(0.80)
+        case .forest: return Color(red: 0.10, green: 0.22, blue: 0.18).opacity(0.80)
+        case .velvet: return Color(red: 0.30, green: 0.12, blue: 0.20).opacity(0.80)
+        }
+    }
+}
+
 enum LyricStoryAspect: String, CaseIterable, Identifiable {
-    case story9x16 = "TikTok / Story 9:16"
-    case feed4x5 = "Post 4:5"
+    case story9x16 = "Story 9:16"
+    case feed4x5 = "Feed 4:5"
+    case square1x1 = "Square 1:1"
 
     var id: String { rawValue }
 
@@ -39,6 +70,7 @@ enum LyricStoryAspect: String, CaseIterable, Identifiable {
         switch self {
         case .story9x16: return CGSize(width: 248, height: 440)
         case .feed4x5: return CGSize(width: 276, height: 345)
+        case .square1x1: return CGSize(width: 276, height: 276)
         }
     }
 
@@ -47,6 +79,7 @@ enum LyricStoryAspect: String, CaseIterable, Identifiable {
         switch self {
         case .story9x16: return CGSize(width: 1080, height: 1920)
         case .feed4x5: return CGSize(width: 1088, height: 1360)
+        case .square1x1: return CGSize(width: 1080, height: 1080)
         }
     }
 }
@@ -77,7 +110,8 @@ struct LyricStoryCardSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedLineIDs: Set<Int> = []
-    @State private var template: PosterTemplate = .auvalysFotolive
+    @State private var template: PosterTemplate = .auvalysCard
+    @State private var cardTheme: PosterCardTheme = .auto
     @State private var aspect: LyricStoryAspect = .story9x16
     @State private var exportFormat: PosterExportFormat = .videoWithMusic
     @State private var artworkImage: UIImage?
@@ -85,6 +119,13 @@ struct LyricStoryCardSheet: View {
     @State private var customBackgroundImage: UIImage?
     @State private var subjectCutoutImage: UIImage?
     @State private var enableDepthCutout = true
+    @State private var showPlayerControls = true
+    @State private var showHeartIcon = true
+    @State private var showAuroraWatermark = true
+    @State private var bgBlurRadius: Double = 24
+    @State private var customProgressRatio: Double = 0.42
+    @State private var customTitleText: String = ""
+    @State private var customArtistText: String = ""
     @State private var isExtractingCutout = false
     @State private var cutoutTask: Task<Void, Never>?
     @State private var lastExportedVideoURL: URL?
@@ -285,6 +326,72 @@ struct LyricStoryCardSheet: View {
                             }
                         }
                         .pickerStyle(.segmented)
+
+                        // User Poster Customization Controls (Theme, Title/Artist, Blur, Progress, Toggles)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Kustomisasi Kartu & Latar")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(PosterCardTheme.allCases) { theme in
+                                        let active = cardTheme == theme
+                                        Button {
+                                            Haptics.selection()
+                                            cardTheme = theme
+                                        } label: {
+                                            Text(theme.rawValue)
+                                                .font(.caption2.weight(.bold))
+                                                .foregroundStyle(active ? .black : .white)
+                                                .padding(.horizontal, 11)
+                                                .padding(.vertical, 6)
+                                                .background(active ? Color.white : AuralysTheme.cardSurfaceElevated, in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+
+                            HStack(spacing: 8) {
+                                TextField(track.title, text: $customTitleText)
+                                    .font(.caption)
+                                    .padding(10)
+                                    .background(AuralysTheme.cardSurfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .foregroundStyle(.white)
+                                TextField(track.artist, text: $customArtistText)
+                                    .font(.caption)
+                                    .padding(10)
+                                    .background(AuralysTheme.cardSurfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .foregroundStyle(.white)
+                            }
+
+                            VStack(spacing: 6) {
+                                HStack {
+                                    Text("Blur Latar").font(.caption2).foregroundStyle(AuralysTheme.textSecondary)
+                                    Spacer()
+                                    Text("\(Int(bgBlurRadius))px").font(.caption2.monospacedDigit()).foregroundStyle(.white)
+                                }
+                                Slider(value: $bgBlurRadius, in: 0...44, step: 1).tint(AuralysTheme.accentCyan)
+
+                                HStack {
+                                    Text("Posisi Garis Lagu").font(.caption2).foregroundStyle(AuralysTheme.textSecondary)
+                                    Spacer()
+                                    Text("\(Int(customProgressRatio * 100))%").font(.caption2.monospacedDigit()).foregroundStyle(.white)
+                                }
+                                Slider(value: $customProgressRatio, in: 0.05...0.95, step: 0.01).tint(AuralysTheme.accentCyan)
+                            }
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    posterTogglePill("Kontrol Player", isOn: $showPlayerControls)
+                                    posterTogglePill("Ikon Hati", isOn: $showHeartIcon)
+                                    posterTogglePill("Watermark Ikon", isOn: $showAuroraWatermark)
+                                }
+                            }
+                        }
+                        .padding(13)
+                        .background(AuralysTheme.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                     .padding(.horizontal, 16)
 
@@ -603,7 +710,32 @@ struct LyricStoryCardSheet: View {
             .clipped()
     }
 
-    // MARK: - 8 Viral TikTok / Auvalys Poster Templates
+    // MARK: - 12 Viral TikTok / Auvalys & Aurora Original Poster Templates
+
+    private var effectiveTitle: String {
+        let t = customTitleText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? track.title : t
+    }
+
+    private var effectiveArtist: String {
+        let a = customArtistText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return a.isEmpty ? track.artist : a
+    }
+
+    private func posterTogglePill(_ label: String, isOn: Binding<Bool>) -> some View {
+        Button {
+            Haptics.selection()
+            isOn.wrappedValue.toggle()
+        } label: {
+            Text(label)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(isOn.wrappedValue ? .black : .white.opacity(0.75))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(isOn.wrappedValue ? Color.white : AuralysTheme.cardSurfaceElevated, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
 
     @ViewBuilder
     private func posterCanvas(
@@ -615,23 +747,288 @@ struct LyricStoryCardSheet: View {
         template: PosterTemplate,
         aspect: LyricStoryAspect
     ) -> some View {
-        switch template {
-        case .auvalysFotolive:
-            fotoliveTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG, subjectCutout: subjectCutout)
-        case .vinylRecord:
-            vinylTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG)
-        case .polaroidTape:
-            polaroidTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG)
-        case .musicReceipt:
-            receiptTemplate(track: track, lines: lines, artwork: artwork)
-        case .cdJewelCase:
-            cdJewelTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG)
-        case .magazineCover:
-            magazineTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG, subjectCutout: subjectCutout)
-        case .lockscreen26:
-            lockscreenTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG, subjectCutout: subjectCutout)
-        case .neonAurora:
-            neonAuroraTemplate(track: track, lines: lines, artwork: artwork)
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                switch template {
+                case .auvalysCard:
+                    auvalysPlayerCardTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG, tilted3D: false)
+                case .auroraFloat:
+                    auvalysPlayerCardTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG, tilted3D: true)
+                case .auvalysFotolive:
+                    fotoliveTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG, subjectCutout: subjectCutout)
+                case .lyricCinema:
+                    lyricCinemaTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG)
+                case .vinylRecord:
+                    vinylTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG)
+                case .cdJewelCase:
+                    cdJewelTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG)
+                case .cassetteTape:
+                    cassetteTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG)
+                case .polaroidTape:
+                    polaroidTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG)
+                case .magazineCover:
+                    magazineTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG, subjectCutout: subjectCutout)
+                case .musicReceipt:
+                    receiptTemplate(track: track, lines: lines, artwork: artwork)
+                case .lockscreen26:
+                    lockscreenTemplate(track: track, lines: lines, artwork: artwork, customBG: customBG, subjectCutout: subjectCutout)
+                case .neonAurora:
+                    neonAuroraTemplate(track: track, lines: lines, artwork: artwork)
+                }
+            }
+
+            // Transparent-background Aurora Wave-Ribbon Icon Watermark at Bottom-Right-Center (kanan tengah bawah)
+            if showAuroraWatermark {
+                AuroraTransparentWatermarkIcon(size: 24, monochrome: false)
+                    .padding(.trailing, 22)
+                    .padding(.bottom, 14)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    // 0. Exact Auvalys TikTok Frosted Player Card (+ Aurora 3D Wave Float variant!)
+    private func auvalysPlayerCardTemplate(
+        track: Track,
+        lines: [String],
+        artwork: UIImage?,
+        customBG: UIImage?,
+        tilted3D: Bool
+    ) -> some View {
+        let total = max(30, track.durationSeconds)
+        let elapsed = total * customProgressRatio
+        let remain = max(0, total - elapsed)
+        let coverArt = artwork ?? customBG
+
+        return ZStack {
+            if tilted3D {
+                // Op-art monochrome kinetic wave backdrop inspired by TikTok showcase
+                Color(red: 0.03, green: 0.04, blue: 0.06)
+                Canvas { ctx, size in
+                    for row in stride(from: -20.0, to: size.height + 20.0, by: 7.0) {
+                        var path = Path()
+                        for x in stride(from: 0.0, through: size.width, by: 10.0) {
+                            let y = row + sin(x * 0.03 + row * 0.05) * 11.0
+                            if x == 0 { path.move(to: CGPoint(x: x, y: y)) }
+                            else { path.addLine(to: CGPoint(x: x, y: y)) }
+                        }
+                        ctx.stroke(path, with: .color(.white.opacity(0.16)), lineWidth: 0.9)
+                    }
+                }
+                RadialGradient(
+                    colors: [AuralysTheme.accentCyan.opacity(0.32), AuralysTheme.accentIndigo.opacity(0.18), .clear],
+                    center: .center,
+                    startRadius: 10,
+                    endRadius: 150
+                )
+            } else if let bg = customBG ?? artwork {
+                fullBleedImage(bg, blurRadius: CGFloat(bgBlurRadius), saturation: 1.45)
+                    .overlay(Color.black.opacity(0.34))
+            } else {
+                LinearGradient(colors: [Color(red: 0.14, green: 0.11, blue: 0.12), Color(red: 0.05, green: 0.05, blue: 0.08)], startPoint: .top, endPoint: .bottom)
+            }
+
+            // Frosted Auvalys Player Card
+            VStack(alignment: .leading, spacing: 10) {
+                // Card Top Header: [Aurora Icon + Aurora] ... [•••]
+                HStack {
+                    HStack(spacing: 5) {
+                        AuroraTransparentWatermarkIcon(size: 11, monochrome: true)
+                        Text("Aurora")
+                            .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
+                    Spacer()
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+
+                // Rounded Square Cover Art
+                Group {
+                    if let coverArt {
+                        Image(uiImage: coverArt)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Color.white.opacity(0.12)
+                            .overlay(Image(systemName: "music.note").foregroundStyle(.white))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .aspectRatio(1, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
+
+                // Title + Artist + Heart
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(effectiveTitle)
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(effectiveArtist)
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if showHeartIcon {
+                        Image(systemName: "heart")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                    }
+                }
+
+                // Progress Bar + Timestamps
+                VStack(spacing: 4) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.22))
+                            Capsule()
+                                .fill(Color.white)
+                                .frame(width: max(6, geo.size.width * customProgressRatio))
+                        }
+                    }
+                    .frame(height: 3.2)
+
+                    HStack {
+                        Text(formatTime(elapsed))
+                        Spacer()
+                        Text("-\(formatTime(remain))")
+                    }
+                    .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.68))
+                }
+
+                // Transport Controls
+                if showPlayerControls {
+                    HStack(spacing: 28) {
+                        Image(systemName: "backward.fill").font(.system(size: 11))
+                        Image(systemName: "pause.fill").font(.system(size: 16))
+                        Image(systemName: "forward.fill").font(.system(size: 11))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 2)
+                }
+            }
+            .padding(14)
+            .background(cardTheme.fillColor, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.9)
+            )
+            .shadow(color: .black.opacity(0.50), radius: 22, y: 12)
+            .padding(.horizontal, tilted3D ? 28 : 22)
+            .rotationEffect(.degrees(tilted3D ? -3.0 : 0))
+        }
+    }
+
+    // 0b. Lyric Cinema Template
+    private func lyricCinemaTemplate(
+        track: Track,
+        lines: [String],
+        artwork: UIImage?,
+        customBG: UIImage?
+    ) -> some View {
+        ZStack {
+            if let bg = customBG ?? artwork {
+                fullBleedImage(bg, blurRadius: CGFloat(max(12, bgBlurRadius)), saturation: 1.55)
+                    .overlay(Color.black.opacity(0.42))
+            } else {
+                AuralysTheme.obsidianBase
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                Spacer()
+                ForEach(Array(lines.prefix(4).enumerated()), id: \.offset) { idx, ln in
+                    Text(ln)
+                        .font(.system(size: idx == 1 ? 18 : 14.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(idx == 1 ? .white : .white.opacity(0.45))
+                        .lineLimit(2)
+                }
+                Spacer()
+                HStack(spacing: 10) {
+                    artworkThumb(artwork, size: 36, radius: 8)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(effectiveTitle)
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(effectiveArtist)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.white.opacity(0.70))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                }
+                .padding(10)
+                .background(cardTheme.fillColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8))
+            }
+            .padding(20)
+        }
+    }
+
+    // 0c. Retro Cassette Tape Template
+    private func cassetteTemplate(
+        track: Track,
+        lines: [String],
+        artwork: UIImage?,
+        customBG: UIImage?
+    ) -> some View {
+        ZStack {
+            if let bg = customBG ?? artwork {
+                fullBleedImage(bg, blurRadius: CGFloat(bgBlurRadius), saturation: 1.35)
+                    .overlay(Color.black.opacity(0.45))
+            } else {
+                AuralysTheme.obsidianBase
+            }
+
+            VStack(spacing: 14) {
+                VStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(effectiveTitle)
+                            .font(.system(size: 13, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Color(red: 0.08, green: 0.09, blue: 0.11))
+                            .lineLimit(1)
+                        Text("SIDE A • \(effectiveArtist)")
+                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.black.opacity(0.58))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color(red: 0.96, green: 0.95, blue: 0.92), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    HStack(spacing: 28) {
+                        ForEach(0..<2, id: \.self) { _ in
+                            Circle()
+                                .strokeBorder(Color.white.opacity(0.55), lineWidth: 2)
+                                .background(Circle().fill(Color.black.opacity(0.65)))
+                                .overlay(Circle().fill(.white).frame(width: 11, height: 11))
+                                .frame(width: 30, height: 30)
+                        }
+                    }
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .padding(14)
+                .background(cardTheme.fillColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.28), lineWidth: 1))
+                .padding(.horizontal, 18)
+
+                if let first = lines.first {
+                    Text("“\(first)”")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .padding(.horizontal, 20)
+                }
+            }
         }
     }
 
@@ -1341,6 +1738,56 @@ struct LyricStoryCardSheet: View {
         guard seconds.isFinite && seconds >= 0 else { return "0:00" }
         let total = Int(seconds.rounded(.down))
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+private struct AuroraTransparentWatermarkIcon: View {
+    let size: CGFloat
+    var monochrome: Bool = false
+
+    var body: some View {
+        let strokeStyle = StrokeStyle(lineWidth: size * 0.145, lineCap: .round, lineJoin: .round)
+        ZStack {
+            if monochrome {
+                ribbonPath(in: size)
+                    .stroke(Color.white.opacity(0.92), style: strokeStyle)
+            } else {
+                ribbonPath(in: size)
+                    .stroke(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.36, green: 0.90, blue: 1.0),
+                                Color(red: 0.36, green: 0.95, blue: 0.76),
+                                Color(red: 0.62, green: 0.49, blue: 1.0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        style: strokeStyle
+                    )
+                    .shadow(color: .black.opacity(0.42), radius: size * 0.14, y: size * 0.04)
+
+                ribbonPath(in: size)
+                    .stroke(
+                        Color.white.opacity(0.55),
+                        style: StrokeStyle(lineWidth: size * 0.04, lineCap: .round, lineJoin: .round)
+                    )
+            }
+        }
+        .frame(width: size, height: size * 0.78)
+        .background(Color.clear)
+    }
+
+    private func ribbonPath(in s: CGFloat) -> Path {
+        var path = Path()
+        let w = s
+        let h = s * 0.78
+        path.move(to: CGPoint(x: w * 0.08, y: h * 0.62))
+        path.addLine(to: CGPoint(x: w * 0.24, y: h * 0.88))
+        path.addLine(to: CGPoint(x: w * 0.49, y: h * 0.12))
+        path.addLine(to: CGPoint(x: w * 0.74, y: h * 0.88))
+        path.addLine(to: CGPoint(x: w * 0.92, y: h * 0.58))
+        return path
     }
 }
 

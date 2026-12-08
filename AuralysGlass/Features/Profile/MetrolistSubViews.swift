@@ -253,6 +253,114 @@ struct AudioFXControlView: View {
 
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
+                // 12 Auralys-Style Audio Effect Templates (8D Audio, Slowed + Reverb, Nightcore, Lo-Fi, Underwater...)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Label("Template Efek Audio", systemImage: "sparkles")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text("\(AudioEffectTemplate.allCases.count) preset DSP")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(AuralysTheme.textSecondary)
+                    }
+
+                    LazyVGrid(
+                        columns: [GridItem(.flexible(minimum: 0), spacing: 10), GridItem(.flexible(minimum: 0), spacing: 10)],
+                        spacing: 10
+                    ) {
+                        ForEach(AudioEffectTemplate.allCases) { tpl in
+                            let active = player.effectTemplate == tpl
+                            Button {
+                                Haptics.medium()
+                                withAnimation(AuralysTheme.glassSpring) {
+                                    player.applyEffectTemplate(tpl)
+                                }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(tpl.rawValue)
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundStyle(active ? .black : .white)
+                                        .lineLimit(1)
+                                    Text(tpl.subtitle)
+                                        .font(.caption2)
+                                        .foregroundStyle(active ? .black.opacity(0.68) : AuralysTheme.textSecondary)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 12)
+                                .background(
+                                    active ? Color.white : AuralysTheme.cardSurface,
+                                    in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                        .strokeBorder(active ? Color.clear : AuralysTheme.hairlineBorder, lineWidth: 0.7)
+                                )
+                            }
+                            .buttonStyle(TactileBounceButtonStyle(pressedScale: 0.96))
+                        }
+                    }
+                }
+
+                // Live 8D Spatial Audio + Reverb + Tone Filter DSP Card
+                VStack(alignment: .leading, spacing: 14) {
+                    Toggle(isOn: $bindablePlayer.spatial8DEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("8D Spatial Audio (360° L↔R)")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                            Text("Rotasi audio ruang 360° real-time (paling terasa dengan headphone/earphone).")
+                                .font(.caption2)
+                                .foregroundStyle(AuralysTheme.textSecondary)
+                        }
+                    }
+                    .tint(AuralysTheme.accentCyan)
+
+                    Divider().overlay(AuralysTheme.hairlineBorder)
+
+                    HStack {
+                        Text("Kedalaman Reverb / Gema")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text("\(Int((player.reverbWet * 100).rounded()))%")
+                            .font(.subheadline.monospacedDigit().weight(.bold))
+                            .foregroundStyle(AuralysTheme.accentCyan)
+                    }
+                    Slider(value: $bindablePlayer.reverbWet, in: 0...1, step: 0.02)
+                        .tint(AuralysTheme.accentCyan)
+
+                    Divider().overlay(AuralysTheme.hairlineBorder)
+
+                    HStack {
+                        Text("Filter Karakter")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        HStack(spacing: 6) {
+                            ForEach(AudioToneFilterMode.allCases) { mode in
+                                let active = player.toneFilterMode == mode
+                                Button {
+                                    Haptics.selection()
+                                    player.toneFilterMode = mode
+                                } label: {
+                                    Text(mode.rawValue)
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(active ? .black : .white)
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .background(active ? Color.white : AuralysTheme.cardSurfaceElevated, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+                .background(AuralysTheme.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+
                 // Quick Slowed / Sped Up Mood Presets
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Preset Cepat (Slowed / Sped Up)")

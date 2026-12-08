@@ -82,6 +82,27 @@ final class AudioPlayerEngine {
             AudioEQTapProcessor.shared.updateGains(eqBandsDB)
         }
     }
+    var effectTemplate: AudioEffectTemplate = .original {
+        didSet { UserDefaults.standard.set(effectTemplate.rawValue, forKey: "aurora_effect_template") }
+    }
+    var spatial8DEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(spatial8DEnabled, forKey: "aurora_spatial_8d")
+            AudioEQTapProcessor.shared.updateDSP(spatial8DEnabled: spatial8DEnabled)
+        }
+    }
+    var reverbWet: Double = 0.0 {
+        didSet {
+            UserDefaults.standard.set(reverbWet, forKey: "aurora_reverb_wet")
+            AudioEQTapProcessor.shared.updateDSP(reverbWet: reverbWet)
+        }
+    }
+    var toneFilterMode: AudioToneFilterMode = .off {
+        didSet {
+            UserDefaults.standard.set(toneFilterMode.rawValue, forKey: "aurora_tone_filter")
+            AudioEQTapProcessor.shared.updateDSP(toneFilterMode: toneFilterMode)
+        }
+    }
     var dynamicIslandLyricsEnabled: Bool = false {
         didSet { UserDefaults.standard.set(dynamicIslandLyricsEnabled, forKey: "aurora_dynamic_island") }
     }
@@ -196,7 +217,22 @@ final class AudioPlayerEngine {
         if let savedBands = defaults.array(forKey: "aurora_eq_bands") as? [Double], savedBands.count == 5 {
             self.eqBandsDB = savedBands
         }
-        AudioEQTapProcessor.shared.updateGains(self.eqBandsDB)
+        if let savedTpl = defaults.string(forKey: "aurora_effect_template"),
+           let parsedTpl = AudioEffectTemplate(rawValue: savedTpl) {
+            self.effectTemplate = parsedTpl
+        }
+        self.spatial8DEnabled = defaults.bool(forKey: "aurora_spatial_8d")
+        self.reverbWet = max(0, min(1, defaults.double(forKey: "aurora_reverb_wet")))
+        if let savedFilter = defaults.string(forKey: "aurora_tone_filter"),
+           let parsedFilter = AudioToneFilterMode(rawValue: savedFilter) {
+            self.toneFilterMode = parsedFilter
+        }
+        AudioEQTapProcessor.shared.updateDSP(
+            gainsDB: self.eqBandsDB,
+            spatial8DEnabled: self.spatial8DEnabled,
+            reverbWet: self.reverbWet,
+            toneFilterMode: self.toneFilterMode
+        )
         if defaults.object(forKey: "aurora_dynamic_island") != nil {
             self.dynamicIslandLyricsEnabled = defaults.bool(forKey: "aurora_dynamic_island")
         }
@@ -316,6 +352,23 @@ final class AudioPlayerEngine {
     func applyMoodPreset(_ preset: PlaybackMoodPreset) {
         pitchShiftWithSpeed = preset.pitchShiftEnabled
         playbackRate = preset.rate
+    }
+
+    func applyEffectTemplate(_ template: AudioEffectTemplate) {
+        effectTemplate = template
+        eqPreset = template.eqPreset
+        eqBandsDB = template.bandsDB
+        pitchShiftWithSpeed = template.pitchShift
+        playbackRate = template.rate
+        spatial8DEnabled = template.spatial8D
+        reverbWet = template.reverbWet
+        toneFilterMode = template.toneFilter
+        AudioEQTapProcessor.shared.updateDSP(
+            gainsDB: template.bandsDB,
+            spatial8DEnabled: template.spatial8D,
+            reverbWet: template.reverbWet,
+            toneFilterMode: template.toneFilter
+        )
     }
 
     func play(
@@ -484,6 +537,13 @@ final class AudioPlayerEngine {
             return
         }
 
+        if !isUsingWebKitFallback && player.currentItem == nil {
+            if forceResume, let track = currentTrack {
+                startLoadingTrack(track, forceRefresh: false)
+            }
+            return
+        }
+
         activeSeekID += 1
         let seekID = activeSeekID
         seekRecoveryTask?.cancel()
@@ -501,10 +561,18 @@ final class AudioPlayerEngine {
             ? .zero
             : CMTime(seconds: 0.15, preferredTimescale: 600)
 
-        player.seek(to: cmTime, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
+        player.seek(to: cmTime, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self, self.activeSeekID == seekID else { return }
                 self.isSeeking = false
+                guard self.player.currentItem != nil else {
+                    self.isBuffering = false
+                    return
+                }
+                if !finished && !forceResume {
+                    self.isBuffering = false
+                    return
+                }
                 if shouldResume && !self.userRequestedPause {
                     self.configureAudioSession()
                     self.player.automaticallyWaitsToMinimizeStalling = true

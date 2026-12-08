@@ -3,30 +3,118 @@ import Foundation
 import MediaToolbox
 import os
 
-/// Genuine Real-Time 5-Band Parametric Biquad Graphic Equalizer (`60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz`)
-/// attached to `AVPlayerItem.audioMix` via Apple `MTAudioProcessingTap`.
-/// Thread-safe live gain updates via `OSAllocatedUnfairLock` so dragging EQ sliders shapes sound instantaneously!
+struct AudioDSPParameters: Equatable, Sendable {
+    var g0: Double = 0
+    var g1: Double = 0
+    var g2: Double = 0
+    var g3: Double = 0
+    var g4: Double = 0
+    var spatial8DEnabled: Bool = false
+    var reverbWet: Double = 0.0
+    var toneFilterMode: AudioToneFilterMode = .off
+
+    var gainsDB: [Double] { [g0, g1, g2, g3, g4] }
+
+    func gain(at index: Int) -> Double {
+        switch index {
+        case 0: return g0
+        case 1: return g1
+        case 2: return g2
+        case 3: return g3
+        case 4: return g4
+        default: return 0
+        }
+    }
+
+    var isBypassed: Bool {
+        abs(g0) < 0.05 && abs(g1) < 0.05 && abs(g2) < 0.05 && abs(g3) < 0.05 && abs(g4) < 0.05
+            && !spatial8DEnabled
+            && reverbWet < 0.01
+            && toneFilterMode == .off
+    }
+}
+
+/// Genuine Real-Time Audio DSP Processor attached to `AVPlayerItem.audioMix` via Apple `MTAudioProcessingTap`:
+/// - 5-Band Parametric Biquad Graphic Equalizer (`60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz`)
+/// - Tone Filter (`Lo-Fi` warm bandpass / `Underwater` deep 540Hz lowpass)
+/// - Schroeder Stereo Comb-Delay Reverb (authentic Slowed + Reverb & Concert Hall!)
+/// - 360-degree 8D Spatial Panning LFO (smooth L <-> R sinusoidal rotation!)
 final class AudioEQTapProcessor: @unchecked Sendable {
     static let centerFrequencies: [Double] = [60, 230, 910, 3600, 14000]
     static let shared = AudioEQTapProcessor()
 
-    private let gainsLock = OSAllocatedUnfairLock<[Double]>(initialState: [0, 0, 0, 0, 0])
+    private let paramsLock = OSAllocatedUnfairLock<AudioDSPParameters>(initialState: AudioDSPParameters())
 
     private init() {}
 
     func updateGains(_ bandsDB: [Double]) {
         guard bandsDB.count == 5 else { return }
-        let clamped = bandsDB.map { max(-12.0, min(12.0, $0)) }
-        gainsLock.withLock { state in
-            state = clamped
+        let c0 = max(-12.0, min(12.0, bandsDB[0]))
+        let c1 = max(-12.0, min(12.0, bandsDB[1]))
+        let c2 = max(-12.0, min(12.0, bandsDB[2]))
+        let c3 = max(-12.0, min(12.0, bandsDB[3]))
+        let c4 = max(-12.0, min(12.0, bandsDB[4]))
+        paramsLock.withLock { state in
+            state.g0 = c0
+            state.g1 = c1
+            state.g2 = c2
+            state.g3 = c3
+            state.g4 = c4
+        }
+    }
+
+    func updateDSP(
+        gainsDB: [Double]? = nil,
+        spatial8DEnabled: Bool? = nil,
+        reverbWet: Double? = nil,
+        toneFilterMode: AudioToneFilterMode? = nil
+    ) {
+        let clampedGains: (Double, Double, Double, Double, Double)? = if let gainsDB, gainsDB.count == 5 {
+            (
+                max(-12.0, min(12.0, gainsDB[0])),
+                max(-12.0, min(12.0, gainsDB[1])),
+                max(-12.0, min(12.0, gainsDB[2])),
+                max(-12.0, min(12.0, gainsDB[3])),
+                max(-12.0, min(12.0, gainsDB[4]))
+            )
+        } else {
+            nil
+        }
+        let clampedReverb = reverbWet.map { max(0.0, min(1.0, $0)) }
+
+        paramsLock.withLock { state in
+            if let g = clampedGains {
+                state.g0 = g.0
+                state.g1 = g.1
+                state.g2 = g.2
+                state.g3 = g.3
+                state.g4 = g.4
+            }
+            if let spatial8DEnabled {
+                state.spatial8DEnabled = spatial8DEnabled
+            }
+            if let clampedReverb {
+                state.reverbWet = clampedReverb
+            }
+            if let toneFilterMode {
+                state.toneFilterMode = toneFilterMode
+            }
         }
     }
 
     func currentGains() -> [Double] {
-        gainsLock.withLock { $0 }
+        paramsLock.withLock { $0.gainsDB }
     }
 
-    /// Creates an `AVMutableAudioMix` with a live 5-band biquad EQ tap for the given audio track.
+    func currentParameters() -> AudioDSPParameters {
+        paramsLock.withLock { $0 }
+    }
+
+    func tryCurrentParameters() -> AudioDSPParameters? {
+        paramsLock.withLockIfAvailable { $0 }
+    }
+
+    /// Creates an `AVMutableAudioMix` with the live Aurora DSP tap for the given audio track.
     func makeAudioMix(for audioTrack: AVAssetTrack) -> AVAudioMix? {
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
@@ -93,6 +181,10 @@ private struct BiquadCoeffs {
     var a1: Float = 0
     var a2: Float = 0
 
+    var isIdentity: Bool {
+        b0 == 1 && b1 == 0 && b2 == 0 && a1 == 0 && a2 == 0
+    }
+
     static func peaking(freq: Double, sampleRate: Double, gainDB: Double, q: Double = 1.1) -> BiquadCoeffs {
         guard abs(gainDB) >= 0.05, sampleRate > 1000, freq < sampleRate * 0.45 else {
             return BiquadCoeffs()
@@ -117,6 +209,73 @@ private struct BiquadCoeffs {
             a2: Float(a2 / a0)
         )
     }
+
+    static func lowpass(freq: Double, sampleRate: Double, q: Double = 1.1) -> BiquadCoeffs {
+        guard sampleRate > 1000, freq < sampleRate * 0.45 else { return BiquadCoeffs() }
+        let w0 = 2.0 * Double.pi * freq / sampleRate
+        let cosW0 = cos(w0)
+        let alpha = sin(w0) / (2.0 * q)
+        let b0 = (1.0 - cosW0) / 2.0
+        let b1 = 1.0 - cosW0
+        let b2 = (1.0 - cosW0) / 2.0
+        let a0 = 1.0 + alpha
+        let a1 = -2.0 * cosW0
+        let a2 = 1.0 - alpha
+        return BiquadCoeffs(
+            b0: Float(b0 / a0),
+            b1: Float(b1 / a0),
+            b2: Float(b2 / a0),
+            a1: Float(a1 / a0),
+            a2: Float(a2 / a0)
+        )
+    }
+
+    static func bandpass(freq: Double, sampleRate: Double, q: Double = 0.65) -> BiquadCoeffs {
+        guard sampleRate > 1000, freq < sampleRate * 0.45 else { return BiquadCoeffs() }
+        let w0 = 2.0 * Double.pi * freq / sampleRate
+        let cosW0 = cos(w0)
+        let alpha = sin(w0) / (2.0 * q)
+        let b0 = alpha
+        let b1 = 0.0
+        let b2 = -alpha
+        let a0 = 1.0 + alpha
+        let a1 = -2.0 * cosW0
+        let a2 = 1.0 - alpha
+        return BiquadCoeffs(
+            b0: Float(b0 / a0),
+            b1: Float(b1 / a0),
+            b2: Float(b2 / a0),
+            a1: Float(a1 / a0),
+            a2: Float(a2 / a0)
+        )
+    }
+}
+
+/// Lightweight Schroeder comb delay line for warm stereo hall reverb in real-time tap
+private final class CombDelayLine {
+    private var buffer: [Float]
+    private var index: Int = 0
+    private var dampState: Float = 0
+
+    init(length: Int) {
+        self.buffer = Array(repeating: 0, count: max(16, length))
+    }
+
+    func reset() {
+        for i in 0..<buffer.count { buffer[i] = 0 }
+        index = 0
+        dampState = 0
+    }
+
+    @inline(__always)
+    func process(_ input: Float, feedback: Float, damping: Float) -> Float {
+        let out = buffer[index]
+        dampState = out * (1.0 - damping) + dampState * damping
+        buffer[index] = input + dampState * feedback
+        index += 1
+        if index >= buffer.count { index = 0 }
+        return out
+    }
 }
 
 private final class TapContext {
@@ -124,12 +283,19 @@ private final class TapContext {
     private var sampleRate: Double = 44100.0
     private var isFloat32: Bool = true
     private var isNonInterleaved: Bool = true
+    private var interleavedStride: Int = 2
     private var channelCount: Int = 2
-    private var lastGains: [Double] = [0, 0, 0, 0, 0]
+    private var lastParams = AudioDSPParameters()
     private var coeffs: [BiquadCoeffs] = Array(repeating: BiquadCoeffs(), count: 5)
-    // Filter delay states [channel][band] (max 2 channels x 5 bands)
-    private var z1: [[Float]] = Array(repeating: Array(repeating: 0, count: 5), count: 2)
-    private var z2: [[Float]] = Array(repeating: Array(repeating: 0, count: 5), count: 2)
+    private var toneCoeff = BiquadCoeffs()
+    // Filter delay states [channel][band] (max 2 channels x 5 bands + 1 tone band)
+    private var z1: [[Float]] = Array(repeating: Array(repeating: 0, count: 6), count: 2)
+    private var z2: [[Float]] = Array(repeating: Array(repeating: 0, count: 6), count: 2)
+    // Stereo comb reverb lines (L & R offset prime delays for lush wide stereo hall)
+    private var combsL: [CombDelayLine] = []
+    private var combsR: [CombDelayLine] = []
+    // 8D Spatial Audio 360-degree LFO phase
+    private var spatialPhase: Double = 0.0
 
     init(owner rawPtr: UnsafeMutableRawPointer?) {
         if let rawPtr {
@@ -137,65 +303,110 @@ private final class TapContext {
         } else {
             self.owner = nil
         }
+        rebuildReverbLines()
+    }
+
+    private func rebuildReverbLines() {
+        let scale = max(0.5, sampleRate / 44100.0)
+        combsL = [1557, 1617, 1491, 1422].map { CombDelayLine(length: Int(Double($0) * scale)) }
+        combsR = [1580, 1640, 1514, 1445].map { CombDelayLine(length: Int(Double($0) * scale)) }
     }
 
     func configure(format: AudioStreamBasicDescription) {
         sampleRate = format.mSampleRate > 0 ? format.mSampleRate : 44100.0
-        isFloat32 = (format.mFormatFlags & kAudioFormatFlagIsFloat) != 0 && format.mBitsPerChannel == 32
+        isFloat32 = (format.mFormatFlags & kAudioFormatFlagIsFloat) != 0
+            && (format.mFormatFlags & kAudioFormatFlagIsBigEndian) == 0
+            && format.mBitsPerChannel == 32
         isNonInterleaved = (format.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
-        channelCount = max(1, min(2, Int(format.mChannelsPerFrame)))
+        interleavedStride = max(1, Int(format.mChannelsPerFrame))
+        channelCount = max(1, min(2, interleavedStride))
+        rebuildReverbLines()
         resetState()
-        refreshCoefficients(force: true)
+        refreshParameters(force: true)
     }
 
     func resetState() {
-        z1 = Array(repeating: Array(repeating: 0, count: 5), count: 2)
-        z2 = Array(repeating: Array(repeating: 0, count: 5), count: 2)
+        z1 = Array(repeating: Array(repeating: 0, count: 6), count: 2)
+        z2 = Array(repeating: Array(repeating: 0, count: 6), count: 2)
+        combsL.forEach { $0.reset() }
+        combsR.forEach { $0.reset() }
+        spatialPhase = 0.0
     }
 
-    private func refreshCoefficients(force: Bool) {
-        guard let gains = owner?.currentGains(), gains.count == 5 else { return }
-        if !force && gains == lastGains { return }
-        lastGains = gains
+    private func refreshParameters(force: Bool) {
+        let fetched: AudioDSPParameters? = force ? owner?.currentParameters() : owner?.tryCurrentParameters()
+        guard let params = fetched else { return }
+        if !force && params == lastParams { return }
+        lastParams = params
         for i in 0..<5 {
             coeffs[i] = BiquadCoeffs.peaking(
                 freq: AudioEQTapProcessor.centerFrequencies[i],
                 sampleRate: sampleRate,
-                gainDB: gains[i]
+                gainDB: params.gain(at: i)
             )
+        }
+        switch params.toneFilterMode {
+        case .off:
+            toneCoeff = BiquadCoeffs()
+        case .lofi:
+            toneCoeff = BiquadCoeffs.bandpass(freq: 1350, sampleRate: sampleRate, q: 0.62)
+        case .underwater:
+            toneCoeff = BiquadCoeffs.lowpass(freq: 540, sampleRate: sampleRate, q: 1.2)
         }
     }
 
     func process(bufferList: UnsafeMutablePointer<AudioBufferList>, frameCount: Int) {
-        guard isFloat32 else { return }
-        refreshCoefficients(force: false)
+        guard isFloat32, frameCount > 0 else { return }
+        refreshParameters(force: false)
 
-        // Fast bypass when all 5 bands are flat (~0% CPU)
-        if lastGains.allSatisfy({ abs($0) < 0.05 }) { return }
+        // Zero-CPU fast bypass when Original / Flat
+        if lastParams.isBypassed { return }
 
         let abl = UnsafeMutableAudioBufferListPointer(bufferList)
+        let wet = Float(lastParams.reverbWet)
+        let use8D = lastParams.spatial8DEnabled
+        let floatBytes = MemoryLayout<Float>.stride
+
         if isNonInterleaved {
             let maxCh = min(abl.count, 2)
+            var minSafeFrames = frameCount
             for ch in 0..<maxCh {
-                guard let mData = abl[ch].mData else { continue }
+                guard let mData = abl[ch].mData else {
+                    minSafeFrames = 0
+                    continue
+                }
+                let chSafe = min(frameCount, Int(abl[ch].mDataByteSize) / floatBytes)
+                minSafeFrames = min(minSafeFrames, chSafe)
+                guard chSafe > 0 else { continue }
                 let samples = mData.assumingMemoryBound(to: Float.self)
-                filterChannel(samples, count: frameCount, stride: 1, channelIndex: ch)
+                filterChannel(samples, count: chSafe, stride: 1, channelIndex: ch)
+            }
+            if maxCh == 2,
+               minSafeFrames > 0,
+               let leftPtr = abl[0].mData?.assumingMemoryBound(to: Float.self),
+               let rightPtr = abl[1].mData?.assumingMemoryBound(to: Float.self) {
+                applyStereoEffects(left: leftPtr, right: rightPtr, count: minSafeFrames, stride: 1, wet: wet, spatial8D: use8D)
             }
         } else if let first = abl.first, let mData = first.mData {
+            let strideCh = max(1, interleavedStride)
+            let safeFrames = min(frameCount, Int(first.mDataByteSize) / (floatBytes * strideCh))
+            guard safeFrames > 0 else { return }
             let samples = mData.assumingMemoryBound(to: Float.self)
-            let chCount = max(1, min(2, channelCount))
+            let chCount = max(1, min(2, strideCh))
             for ch in 0..<chCount {
-                filterChannel(samples.advanced(by: ch), count: frameCount, stride: chCount, channelIndex: ch)
+                filterChannel(samples.advanced(by: ch), count: safeFrames, stride: strideCh, channelIndex: ch)
+            }
+            if chCount == 2 {
+                applyStereoEffects(left: samples, right: samples.advanced(by: 1), count: safeFrames, stride: strideCh, wet: wet, spatial8D: use8D)
             }
         }
     }
 
     private func filterChannel(_ ptr: UnsafeMutablePointer<Float>, count: Int, stride: Int, channelIndex ch: Int) {
+        // 5-band parametric EQ
         for band in 0..<5 {
             let c = coeffs[band]
-            if c.b0 == 1 && c.b1 == 0 && c.b2 == 0 && c.a1 == 0 && c.a2 == 0 {
-                continue
-            }
+            if c.isIdentity { continue }
             var s1 = z1[ch][band]
             var s2 = z2[ch][band]
             var idx = 0
@@ -209,6 +420,69 @@ private final class TapContext {
             }
             z1[ch][band] = s1
             z2[ch][band] = s2
+        }
+        // Tone Filter (Lo-Fi / Underwater)
+        if !toneCoeff.isIdentity {
+            let c = toneCoeff
+            var s1 = z1[ch][5]
+            var s2 = z2[ch][5]
+            var idx = 0
+            for _ in 0..<count {
+                let x = ptr[idx]
+                let y = c.b0 * x + s1
+                s1 = c.b1 * x - c.a1 * y + s2
+                s2 = c.b2 * x - c.a2 * y
+                ptr[idx] = max(-0.99, min(0.99, y))
+                idx += stride
+            }
+            z1[ch][5] = s1
+            z2[ch][5] = s2
+        }
+    }
+
+    private func applyStereoEffects(
+        left: UnsafeMutablePointer<Float>,
+        right: UnsafeMutablePointer<Float>,
+        count: Int,
+        stride: Int,
+        wet: Float,
+        spatial8D: Bool
+    ) {
+        guard wet >= 0.01 || spatial8D else { return }
+        let dryGain: Float = 1.0 - wet * 0.34
+        let wetGain: Float = wet * 0.44
+        let feedback: Float = min(0.84, 0.62 + wet * 0.22)
+        let phaseStep = (2.0 * Double.pi * 0.16) / max(8000.0, sampleRate)
+
+        var idx = 0
+        for _ in 0..<count {
+            var l = left[idx]
+            var r = right[idx]
+
+            if wet >= 0.01 {
+                let mono = (l + r) * 0.5
+                var revL: Float = 0
+                var revR: Float = 0
+                for c in combsL { revL += c.process(mono, feedback: feedback, damping: 0.32) }
+                for c in combsR { revR += c.process(mono, feedback: feedback, damping: 0.32) }
+                l = l * dryGain + (revL * 0.25) * wetGain
+                r = r * dryGain + (revR * 0.25) * wetGain
+            }
+
+            if spatial8D {
+                spatialPhase += phaseStep
+                if spatialPhase > 2.0 * Double.pi { spatialPhase -= 2.0 * Double.pi }
+                let pan = Float(sin(spatialPhase)) * 0.85 // -0.85 (L) .. +0.85 (R)
+                let gainL = sqrtf(max(0.08, (1.0 - pan) * 0.5)) * 1.32
+                let gainR = sqrtf(max(0.08, (1.0 + pan) * 0.5)) * 1.32
+                let center = (l + r) * 0.16
+                l = l * gainL + center * (1.0 - gainL * 0.5)
+                r = r * gainR + center * (1.0 - gainR * 0.5)
+            }
+
+            left[idx] = max(-0.99, min(0.99, l))
+            right[idx] = max(-0.99, min(0.99, r))
+            idx += stride
         }
     }
 }

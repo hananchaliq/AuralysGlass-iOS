@@ -446,11 +446,34 @@ final class AuroraTests: XCTestCase {
     }
 
     func testViralAuvalysPosterTemplatesAndEvenVideoDimensions() {
-        XCTAssertEqual(PosterTemplate.allCases.count, 8)
+        XCTAssertEqual(PosterTemplate.allCases.count, 12)
+        XCTAssertEqual(PosterTemplate.allCases.first, .auvalysCard)
         for aspect in LyricStoryAspect.allCases {
             XCTAssertEqual(Int(aspect.renderSize.width) % 2, 0)
             XCTAssertEqual(Int(aspect.renderSize.height) % 2, 0)
         }
+    }
+
+    func testAuralysAudioEffectTemplatesAndSyncedLyricsFallback() {
+        XCTAssertEqual(AudioEffectTemplate.allCases.count, 12)
+        XCTAssertTrue(AudioEffectTemplate.audio8D.spatial8D)
+        XCTAssertGreaterThan(AudioEffectTemplate.slowedReverb.reverbWet, 0.3)
+        XCTAssertLessThan(AudioEffectTemplate.slowedReverb.rate, 0.9)
+
+        // Plain lyrics auto-distribute proportional timestamps so karaoke & tap-to-seek always work
+        let plain = LRCParser.plainLines(from: "Baris satu\nBaris dua\nBaris tiga\nBaris empat", trackDuration: 200)
+        XCTAssertEqual(plain.count, 4)
+        XCTAssertNotNil(plain.first?.timeSeconds)
+        XCTAssertNotNil(plain.last?.timeSeconds)
+        XCTAssertLessThan(plain[0].timeSeconds ?? 999, plain[3].timeSeconds ?? 0)
+
+        // Slowed upload duration scaling stretches synced LRC timestamps proportionally
+        let raw = [
+            LyricLine(id: 0, timeSeconds: 10, text: "A"),
+            LyricLine(id: 1, timeSeconds: 100, text: "B")
+        ]
+        let scaled = LRCParser.scaleSyncedLines(raw, lrcDuration: 180, trackDuration: 240)
+        XCTAssertEqual(scaled[1].timeSeconds ?? 0, 133.33, accuracy: 0.2)
     }
 
     /// Live end-to-end verification on iOS Simulator: resolves Tulus - Teh Hijau (`5F28ye50-Kc`)

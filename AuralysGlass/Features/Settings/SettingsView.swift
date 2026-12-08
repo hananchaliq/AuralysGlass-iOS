@@ -202,24 +202,24 @@ struct SettingsView: View {
                 }
 
                 // Tentang Aurora
-                if matches("tentang aurora versi metrolist auvalys") {
+                if matches("tentang aurora versi metrolist auvalys auralys") {
                     Section("Tentang Aurora") {
                         HStack {
                             Text("Aplikasi")
                             Spacer()
-                            Text("Aurora v1.0.1 (iOS • Liquid Glass)")
+                            Text("Aurora v1.1.0 (iOS • Liquid Glass)")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                         HStack {
                             Text("Core Engine")
                             Spacer()
-                            Text("Smart Shuffle ✨ • Zero-Stall Seek • 2-Pass Metal")
+                            Text("Smart Shuffle ✨ • 8D/Reverb DSP • Living Karaoke")
                                 .foregroundStyle(AuralysTheme.accentMint)
                         }
                         HStack {
                             Text("Fitur Kreatif")
                             Spacer()
-                            Text("8 Poster + Musik MP4 • Vision Depth • Chord • Sync")
+                            Text("12 Poster Auvalys/Aurora • 12 Audio FX • Chord")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                     }

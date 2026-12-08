@@ -290,6 +290,126 @@ enum AudioEQPreset: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
+enum AudioToneFilterMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case off = "Jernih"
+    case lofi = "Lo-Fi"
+    case underwater = "Underwater"
+
+    var id: String { rawValue }
+}
+
+enum AudioEffectTemplate: String, CaseIterable, Identifiable, Codable, Sendable {
+    case original = "Original"
+    case audio8D = "8D Audio"
+    case slowedReverb = "Slowed + Reverb"
+    case ultraSlowed = "Ultra Slowed"
+    case spedUp = "Sped Up"
+    case nightcore = "Nightcore"
+    case bassBoost = "Bass Boost"
+    case phonkClub = "Phonk / Club"
+    case concertHall = "Concert Hall"
+    case lofiRadio = "Lo-Fi Nostalgia"
+    case underwater = "Underwater"
+    case vocalStudio = "Vokal Studio"
+
+    var id: String { rawValue }
+
+    var subtitle: String {
+        switch self {
+        case .original: return "Suara murni studio"
+        case .audio8D: return "Putar ruang 360° L↔R"
+        case .slowedReverb: return "0.86x pitch + gema luas"
+        case .ultraSlowed: return "0.76x dalam + sub-bass"
+        case .spedUp: return "1.16x cepat & enerjik"
+        case .nightcore: return "1.24x tinggi & cerah"
+        case .bassBoost: return "Dentuman sub-bass kuat"
+        case .phonkClub: return "Sub-bass + punch ruang"
+        case .concertHall: return "Gema panggung live luas"
+        case .lofiRadio: return "Hangat ala kaset retro"
+        case .underwater: return "Teredam lembut & dalam"
+        case .vocalStudio: return "Vokal jernih & fokus"
+        }
+    }
+
+    var eqPreset: AudioEQPreset {
+        switch self {
+        case .original, .spedUp: return .flat
+        case .audio8D: return .airPodsIEM
+        case .slowedReverb, .lofiRadio: return .lateNight
+        case .ultraSlowed, .bassBoost: return .bassBoost
+        case .nightcore, .vocalStudio: return .vocalClarity
+        case .phonkClub: return .phonkClub
+        case .concertHall: return .acoustic
+        case .underwater: return .custom
+        }
+    }
+
+    var bandsDB: [Double] {
+        switch self {
+        case .original: return [0, 0, 0, 0, 0]
+        case .audio8D: return [2.5, 1.5, 0.5, 2.5, 3.5]
+        case .slowedReverb: return [4.5, 2.5, -1.0, 0.5, -1.0]
+        case .ultraSlowed: return [6.5, 4.0, -1.5, 0.0, -2.0]
+        case .spedUp: return [1.5, 0.5, 1.0, 2.0, 2.5]
+        case .nightcore: return [2.0, 1.0, 2.0, 3.5, 4.0]
+        case .bassBoost: return [8.0, 5.0, 0.5, 1.0, 2.0]
+        case .phonkClub: return [7.5, 5.0, -1.0, 2.5, 4.5]
+        case .concertHall: return [3.0, 1.5, 1.5, 3.0, 3.5]
+        case .lofiRadio: return [2.0, 3.0, 1.5, -3.5, -6.5]
+        case .underwater: return [5.5, 2.0, -4.0, -8.0, -10.0]
+        case .vocalStudio: return [-1.5, 1.5, 5.0, 4.0, 1.5]
+        }
+    }
+
+    var rate: Float {
+        switch self {
+        case .slowedReverb: return 0.86
+        case .ultraSlowed: return 0.76
+        case .spedUp: return 1.16
+        case .nightcore: return 1.24
+        case .lofiRadio: return 0.96
+        case .underwater: return 0.94
+        default: return 1.0
+        }
+    }
+
+    var pitchShift: Bool {
+        switch self {
+        case .slowedReverb, .ultraSlowed, .spedUp, .nightcore, .lofiRadio, .underwater:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var spatial8D: Bool { self == .audio8D }
+
+    var reverbWet: Double {
+        switch self {
+        case .original: return 0.0
+        case .audio8D: return 0.32
+        case .slowedReverb: return 0.52
+        case .ultraSlowed: return 0.58
+        case .spedUp: return 0.08
+        case .nightcore: return 0.14
+        case .bassBoost: return 0.05
+        case .phonkClub: return 0.22
+        case .concertHall: return 0.65
+        case .lofiRadio: return 0.25
+        case .underwater: return 0.45
+        case .vocalStudio: return 0.12
+        }
+    }
+
+    var toneFilter: AudioToneFilterMode {
+        switch self {
+        case .lofiRadio: return .lofi
+        case .underwater: return .underwater
+        default: return .off
+        }
+    }
+}
+
 enum LyricsTranslationLanguage: String, CaseIterable, Identifiable, Sendable {
     case off = "Asli"
     case indonesian = "Indonesia"

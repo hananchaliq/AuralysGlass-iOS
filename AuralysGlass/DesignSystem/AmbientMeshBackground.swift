@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Hardware-accelerated Ambient Background for Full-Screen Player & Collection Headers.
 /// Uses native iOS 18+ `MeshGradient` GPU shader (120fps, zero Gaussian blur lag) with a lightweight
@@ -9,11 +10,29 @@ struct AmbientMeshBackground: View {
     var isBreathing: Bool = false
 
     @State private var palette: AmbientPalette = .defaultAurora
+    @State private var blurredArtwork: UIImage?
     private let isStaticPreview = ProcessInfo.processInfo.arguments.contains("--preview-demo")
 
     var body: some View {
         ZStack {
             AuralysTheme.obsidianBase
+
+            // Vivid blurred album cover photo layer (so Full Player is never a flat plain canvas!)
+            if let blurredArtwork {
+                GeometryReader { geo in
+                    Image(uiImage: blurredArtwork)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width * 1.24, height: geo.size.height * 1.24)
+                        .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                        .blur(radius: 44)
+                        .saturation(1.55)
+                        .opacity(0.62 * intensity)
+                }
+                .clipped()
+                .drawingGroup()
+                .allowsHitTesting(false)
+            }
 
             if #available(iOS 18.0, *) {
                 if isBreathing && !isStaticPreview {
@@ -66,9 +85,15 @@ struct AmbientMeshBackground: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .task(id: artworkURL) {
-            let nextPalette = await ArtworkColorExtractor.shared.palette(for: artworkURL)
+            async let nextPaletteTask = ArtworkColorExtractor.shared.palette(for: artworkURL)
+            async let artImgTask: UIImage? = {
+                guard let artworkURL else { return nil }
+                return await ImageCacheStore.shared.image(for: artworkURL, maxPixelSize: 320)
+            }()
+            let (nextPalette, artImg) = await (nextPaletteTask, artImgTask)
             withAnimation(.easeInOut(duration: 0.7)) {
                 palette = nextPalette
+                blurredArtwork = artImg
             }
         }
     }

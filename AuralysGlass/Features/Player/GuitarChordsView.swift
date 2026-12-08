@@ -131,7 +131,7 @@ struct GuitarChordsView: View {
                             .onTapGesture {
                                 if let t = line.timeSeconds {
                                     Haptics.light()
-                                    player.seek(to: max(0, t - player.lyricsTimingOffsetSeconds))
+                                    player.seek(to: max(0, t - player.lyricsTimingOffsetSeconds), forceResume: true)
                                 }
                             }
                             .id(line.id)

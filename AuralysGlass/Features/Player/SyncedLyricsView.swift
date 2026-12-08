@@ -66,7 +66,10 @@ struct SyncedLyricsView: View {
                                     Button {
                                         if let seekTime = line.timeSeconds {
                                             Haptics.light()
-                                            player.seek(to: max(0, seekTime - player.lyricsTimingOffsetSeconds))
+                                            player.seek(
+                                                to: max(0, seekTime - player.lyricsTimingOffsetSeconds),
+                                                forceResume: true
+                                            )
                                         }
                                     } label: {
                                         VStack(alignment: .leading, spacing: 6) {
