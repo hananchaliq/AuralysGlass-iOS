@@ -179,253 +179,29 @@ struct DepthLiquidMusicCard: View {
     private var elapsed: Double { totalDur * card.progressRatio }
     private var remain: Double { max(0, totalDur - elapsed) }
 
+    private static let pad: CGFloat = 15
+    private static let cornerR: CGFloat = 22
+    private static let artSide: CGFloat = 176
+
     var body: some View {
         let scaleFactor = cardWidth / Self.canonicalW
-        let pad: CGFloat = 15
-        let cornerR: CGFloat = 22
-        let artSide: CGFloat = 176
-        let topAlpha = 0.24 + (1.0 - liquidIntensity) * 0.42
-        let botAlpha = 0.38 + (1.0 - liquidIntensity) * 0.36
+        let tiltRad = totalTiltY * Double.pi / 180.0
+        let ambOpacity = min(max(0.42 - floatAltitude * 0.07, 0.25), 0.50)
+        let ambRadius = CGFloat(20.0 + floatAltitude * 4.0)
+        let ambX = CGFloat(-sin(tiltRad) * 14.0)
+        let ambY = CGFloat(13.0 + floatAltitude * 4.0)
+        let contactOpacity = min(max(0.18 - floatAltitude * 0.03, 0.10), 0.24)
+        let contactX = CGFloat(-sin(tiltRad) * 4.0)
 
         ZStack(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: 0) {
-                // Header: [Real Glossy Aurora Icon + Aurora] ... [LOSSLESS frosted pill]
-                HStack(spacing: 4) {
-                    Image("AuroraCardIcon")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 13, height: 13)
-                    Text("Aurora")
-                        .font(.system(size: 8.6, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.95))
-                    Spacer()
-                    Text("LOSSLESS")
-                        .font(.system(size: 5.5, weight: .bold))
-                        .tracking(0.5)
-                        .foregroundStyle(.white.opacity(0.92))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.16), in: Capsule())
-                }
-                .frame(height: 14)
+            cardContentVStack
+                .padding(Self.pad)
+                .frame(width: Self.canonicalW, height: Self.canonicalH, alignment: .top)
+                .background { cardGlassBackground }
+                .overlay { cardGlassOverlays }
+                .shadow(color: .black.opacity(ambOpacity), radius: ambRadius, x: ambX, y: ambY)
+                .shadow(color: .black.opacity(contactOpacity), radius: 5, x: contactX, y: 4)
 
-                Spacer().frame(height: 5)
-
-                // Rounded Square Cover Art (176×176) centered with Hairline Glass Specular Ring
-                HStack {
-                    Spacer(minLength: 0)
-                    Group {
-                        if let artwork {
-                            Image(uiImage: artwork)
-                                .resizable()
-                                .scaledToFill()
-                        } else {
-                            Color.white.opacity(0.14)
-                                .overlay(
-                                    Image(systemName: "music.note")
-                                        .font(.system(size: 28))
-                                        .foregroundStyle(.white.opacity(0.74))
-                                )
-                        }
-                    }
-                    .frame(width: artSide, height: artSide)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7)
-                    )
-                    .shadow(color: .black.opacity(0.32), radius: 8, y: 4)
-                    Spacer(minLength: 0)
-                }
-
-                Spacer().frame(height: 7)
-
-                // Spotify Track Header Row: Bold Title + Artist + Emerald Green Checkmark Pill
-                HStack(alignment: .center, spacing: 6) {
-                    VStack(alignment: .leading, spacing: 1.2) {
-                        Text(card.track.title)
-                            .font(.system(size: 12.2, weight: .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(card.track.artist)
-                            .font(.system(size: 8.6, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.80))
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 2)
-                    Image(systemName: card.liked ? "checkmark.circle.fill" : "plus.circle")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(card.liked ? Self.spotifyEmerald : .white.opacity(0.86))
-                }
-                .frame(height: 26)
-
-                Spacer().frame(height: 5)
-
-                // Spotify Precision Scrubber + Crisp Solid Pure-White Thumb + Tabular Timestamps
-                VStack(spacing: 3) {
-                    let barW = Self.canonicalW - pad * 2
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.28)).frame(height: 3.0)
-                        let fillW = max(6, barW * CGFloat(card.progressRatio))
-                        Capsule().fill(Color.white).frame(width: fillW, height: 3.0)
-                        Circle().fill(Color.white)
-                            .frame(width: 7.5, height: 7.5)
-                            .offset(x: max(0, fillW - 3.75))
-                    }
-                    .frame(width: barW, height: 8)
-
-                    HStack {
-                        Text(Self.fmt(elapsed))
-                        Spacer()
-                        Text("-\(Self.fmt(remain))")
-                    }
-                    .font(.system(size: 6.7, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.76))
-                }
-                .frame(height: 18)
-
-                Spacer().frame(height: 5)
-
-                // Spotify Signature 5-Control Transport Bar (Shuffle + |◄ + White Circle Pause + ►| + Repeat)
-                HStack {
-                    VStack(spacing: 1.5) {
-                        Image(systemName: "shuffle")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(Self.spotifyEmerald)
-                        Circle().fill(Self.spotifyEmerald).frame(width: 2.5, height: 2.5)
-                    }
-                    Spacer()
-                    Image(systemName: "backward.end.fill")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(.white)
-                    Spacer()
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 28, height: 28)
-                        .overlay(
-                            Image(systemName: "pause.fill")
-                                .font(.system(size: 12, weight: .black))
-                                .foregroundStyle(Color(red: 0.08, green: 0.09, blue: 0.12))
-                        )
-                        .shadow(color: .black.opacity(0.24), radius: 5, y: 2)
-                    Spacer()
-                    Image(systemName: "forward.end.fill")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(.white)
-                    Spacer()
-                    Image(systemName: "repeat")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.76))
-                }
-                .frame(height: 29)
-
-                Spacer().frame(height: 5)
-
-                // Clean Spotify Spatial Audio Footer Strip
-                HStack(spacing: 4) {
-                    Circle().fill(Self.spotifyEmerald).frame(width: 3.5, height: 3.5)
-                    Text("Aurora Spatial Audio")
-                        .font(.system(size: 6.3, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.74))
-                    Spacer()
-                    Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 7.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.70))
-                }
-                .frame(height: 9)
-            }
-            .padding(pad)
-            .frame(width: Self.canonicalW, height: Self.canonicalH, alignment: .top)
-            .background {
-                ZStack {
-                    // Genuine translucent iOS frosted glass backdrop blur refracting the real sky/photo behind the card!
-                    RoundedRectangle(cornerRadius: cornerR, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                        .opacity(0.55 + 0.45 * liquidIntensity)
-
-                    // Sheer luminous pastel cover-mist tint
-                    RoundedRectangle(cornerRadius: cornerR, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: baseRGB.r, green: baseRGB.g, blue: baseRGB.b).opacity(topAlpha),
-                                    Color(red: baseRGB.r * 0.62, green: baseRGB.g * 0.62, blue: baseRGB.b * 0.66).opacity(botAlpha)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-
-                    // Subtle bottom scrim for crisp Spotify button legibility over bright daylight clouds
-                    RoundedRectangle(cornerRadius: cornerR, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [.clear, .black.opacity(0.24)],
-                                startPoint: UnitPoint(x: 0.5, y: 0.56),
-                                endPoint: .bottom
-                            )
-                        )
-
-                    // Crystalline Apple Liquid Glass specular sheen sweep
-                    RoundedRectangle(cornerRadius: cornerR, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    .white.opacity(0.38 * liquidIntensity),
-                                    .white.opacity(0.12 * liquidIntensity),
-                                    .clear,
-                                    .white.opacity(0.14 * liquidIntensity)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                }
-            }
-            // Thick Apple Liquid Glass dual-rim specular bevel (inner frosted halo + outer luminous edge)
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerR - 1.5, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.18 * liquidIntensity), lineWidth: 2.0)
-                    .padding(1.5)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerR, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                .white.opacity(0.68 + 0.24 * liquidIntensity),
-                                .white.opacity(0.30),
-                                .white.opacity(0.54)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: isSelected ? 2.2 : 1.4
-                    )
-            )
-            .overlay(
-                Group {
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: cornerR + 3, style: .continuous)
-                            .stroke(AuralysTheme.accentCyan, style: StrokeStyle(lineWidth: 1.8, dash: [6, 4]))
-                    }
-                }
-            )
-            // Dynamic Dual-Layer Feathered 3D Floating Shadow (shifts opposite tiltY & softens with levitation altitude!)
-            .shadow(
-                color: .black.opacity(min(max(0.42 - floatAltitude * 0.07, 0.25), 0.50)),
-                radius: CGFloat(20.0 + floatAltitude * 4.0),
-                x: CGFloat(-sin(totalTiltY * Double.pi / 180.0) * 14.0),
-                y: CGFloat(13.0 + floatAltitude * 4.0)
-            )
-            .shadow(
-                color: .black.opacity(min(max(0.18 - floatAltitude * 0.03, 0.10), 0.24)),
-                radius: 5,
-                x: CGFloat(-sin(totalTiltY * Double.pi / 180.0) * 4.0),
-                y: 4
-            )
-
-            // True Photographic Anamorphic Optical Lens Flare on Top-Left Glass Shoulder (ZERO Gemini diamond!)
             if glintIntensity > 0.04 {
                 OpticalLensFlareView(size: 134, intensity: glintIntensity)
                     .offset(x: -54, y: -54)
@@ -434,6 +210,237 @@ struct DepthLiquidMusicCard: View {
         .frame(width: Self.canonicalW, height: Self.canonicalH)
         .scaleEffect(scaleFactor)
         .frame(width: cardWidth, height: cardWidth * (Self.canonicalH / Self.canonicalW))
+    }
+
+    @ViewBuilder
+    private var cardContentVStack: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            cardHeaderRow
+            Spacer().frame(height: 5)
+            cardArtworkBlock
+            Spacer().frame(height: 7)
+            cardTrackMetaRow
+            Spacer().frame(height: 5)
+            cardScrubberBlock
+            Spacer().frame(height: 5)
+            cardTransportRow
+            Spacer().frame(height: 5)
+            cardFooterRow
+        }
+    }
+
+    @ViewBuilder
+    private var cardHeaderRow: some View {
+        HStack(spacing: 4) {
+            Image("AuroraCardIcon")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 13, height: 13)
+            Text("Aurora")
+                .font(.system(size: 8.6, weight: .bold))
+                .foregroundStyle(.white.opacity(0.95))
+            Spacer()
+            Text("LOSSLESS")
+                .font(.system(size: 5.5, weight: .bold))
+                .tracking(0.5)
+                .foregroundStyle(.white.opacity(0.92))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.white.opacity(0.16), in: Capsule())
+        }
+        .frame(height: 14)
+    }
+
+    @ViewBuilder
+    private var cardArtworkBlock: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Group {
+                if let artwork {
+                    Image(uiImage: artwork)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Color.white.opacity(0.14)
+                        .overlay(
+                            Image(systemName: "music.note")
+                                .font(.system(size: 28))
+                                .foregroundStyle(.white.opacity(0.74))
+                        )
+                }
+            }
+            .frame(width: Self.artSide, height: Self.artSide)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7)
+            )
+            .shadow(color: .black.opacity(0.32), radius: 8, y: 4)
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private var cardTrackMetaRow: some View {
+        HStack(alignment: .center, spacing: 6) {
+            VStack(alignment: .leading, spacing: 1.2) {
+                Text(card.track.title)
+                    .font(.system(size: 12.2, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(card.track.artist)
+                    .font(.system(size: 8.6, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.80))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 2)
+            Image(systemName: card.liked ? "checkmark.circle.fill" : "plus.circle")
+                .font(.system(size: 14.5, weight: .semibold))
+                .foregroundStyle(card.liked ? Self.spotifyEmerald : .white.opacity(0.86))
+        }
+        .frame(height: 26)
+    }
+
+    @ViewBuilder
+    private var cardScrubberBlock: some View {
+        let barW = Self.canonicalW - Self.pad * 2
+        let fillW = max(6, barW * CGFloat(card.progressRatio))
+        VStack(spacing: 3) {
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.28)).frame(height: 3.0)
+                Capsule().fill(Color.white).frame(width: fillW, height: 3.0)
+                Circle().fill(Color.white)
+                    .frame(width: 7.5, height: 7.5)
+                    .offset(x: max(0, fillW - 3.75))
+            }
+            .frame(width: barW, height: 8)
+
+            HStack {
+                Text(Self.fmt(elapsed))
+                Spacer()
+                Text("-\(Self.fmt(remain))")
+            }
+            .font(.system(size: 6.7, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.76))
+        }
+        .frame(height: 18)
+    }
+
+    @ViewBuilder
+    private var cardTransportRow: some View {
+        HStack {
+            VStack(spacing: 1.5) {
+                Image(systemName: "shuffle")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(Self.spotifyEmerald)
+                Circle().fill(Self.spotifyEmerald).frame(width: 2.5, height: 2.5)
+            }
+            Spacer()
+            Image(systemName: "backward.end.fill")
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(.white)
+            Spacer()
+            Circle()
+                .fill(Color.white)
+                .frame(width: 28, height: 28)
+                .overlay(
+                    Image(systemName: "pause.fill")
+                        .font(.system(size: 12, weight: .black))
+                        .foregroundStyle(Color(red: 0.08, green: 0.09, blue: 0.12))
+                )
+                .shadow(color: .black.opacity(0.24), radius: 5, y: 2)
+            Spacer()
+            Image(systemName: "forward.end.fill")
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(.white)
+            Spacer()
+            Image(systemName: "repeat")
+                .font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(.white.opacity(0.76))
+        }
+        .frame(height: 29)
+    }
+
+    @ViewBuilder
+    private var cardFooterRow: some View {
+        HStack(spacing: 4) {
+            Circle().fill(Self.spotifyEmerald).frame(width: 3.5, height: 3.5)
+            Text("Aurora Spatial Audio")
+                .font(.system(size: 6.3, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.74))
+            Spacer()
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 7.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.70))
+        }
+        .frame(height: 9)
+    }
+
+    @ViewBuilder
+    private var cardGlassBackground: some View {
+        let topAlpha = 0.24 + (1.0 - liquidIntensity) * 0.42
+        let botAlpha = 0.38 + (1.0 - liquidIntensity) * 0.36
+        let topColor = Color(red: baseRGB.r, green: baseRGB.g, blue: baseRGB.b).opacity(topAlpha)
+        let botColor = Color(red: baseRGB.r * 0.62, green: baseRGB.g * 0.62, blue: baseRGB.b * 0.66).opacity(botAlpha)
+        ZStack {
+            RoundedRectangle(cornerRadius: Self.cornerR, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .opacity(0.55 + 0.45 * liquidIntensity)
+
+            RoundedRectangle(cornerRadius: Self.cornerR, style: .continuous)
+                .fill(LinearGradient(colors: [topColor, botColor], startPoint: .topLeading, endPoint: .bottomTrailing))
+
+            RoundedRectangle(cornerRadius: Self.cornerR, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [.clear, .black.opacity(0.24)],
+                        startPoint: UnitPoint(x: 0.5, y: 0.56),
+                        endPoint: .bottom
+                    )
+                )
+
+            RoundedRectangle(cornerRadius: Self.cornerR, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            .white.opacity(0.38 * liquidIntensity),
+                            .white.opacity(0.12 * liquidIntensity),
+                            .clear,
+                            .white.opacity(0.14 * liquidIntensity)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        }
+    }
+
+    @ViewBuilder
+    private var cardGlassOverlays: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: Self.cornerR - 1.5, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.18 * liquidIntensity), lineWidth: 2.0)
+                .padding(1.5)
+
+            RoundedRectangle(cornerRadius: Self.cornerR, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            .white.opacity(0.68 + 0.24 * liquidIntensity),
+                            .white.opacity(0.30),
+                            .white.opacity(0.54)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: isSelected ? 2.2 : 1.4
+                )
+
+            if isSelected {
+                RoundedRectangle(cornerRadius: Self.cornerR + 3, style: .continuous)
+                    .stroke(AuralysTheme.accentCyan, style: StrokeStyle(lineWidth: 1.8, dash: [6, 4]))
+            }
+        }
     }
 
     private static func fmt(_ sec: Double) -> String {
@@ -525,39 +532,7 @@ struct DepthCollagePosterCanvas: View {
 
                 // 3. 1–5 Floating 3D Translucent Liquid Glass Spotify Music Cards (ONLY these animate!)
                 ForEach(Array(cards.enumerated()), id: \.element.id) { idx, card in
-                    let normX = min(max(card.x, 0.06), 0.94)
-                    let normY = min(max(card.y, 0.08), 0.94)
-                    let edgeMarginX = min(normX, 1.0 - normX)
-                    let edgeMarginY = min(normY, 1.0 - normY)
-                    let dampX = min(max((edgeMarginX - 0.14) / 0.12, 0.25), 1.0)
-                    let dampY = min(max((edgeMarginY - 0.14) / 0.12, 0.35), 1.0)
-
-                    let bobNorm = isLiveMotion ? sin(theta + Double(idx) * 1.65) : 0.0
-                    let altitude = -bobNorm
-                    let floatY = CGFloat(isLiveMotion ? (bobNorm * 20.0 * Double(H / 1920.0) * dampY) : 0.0)
-                    let floatX = CGFloat(isLiveMotion ? (cos(theta + Double(idx) * 1.25) * 6.0 * Double(W / 1080.0) * dampX) : 0.0)
-                    let floatTiltY = isLiveMotion ? (sin(theta + Double(idx) * 1.15) * 6.2) : 0.0
-                    let floatTiltX = isLiveMotion ? (cos(theta + Double(idx) * 0.95) * 4.4) : 0.0
-                    let floatRotZ = isLiveMotion ? (sin(theta + Double(idx) * 1.40) * 2.0) : 0.0
-                    let twinkle = isLiveMotion ? (0.84 + 0.16 * sin(theta * 2.0 + Double(idx) * 1.9)) : 1.0
-                    let totalTiltY = card.tiltY + floatTiltY
-
-                    DepthLiquidMusicCard(
-                        card: card,
-                        artwork: artworks[card.track.id],
-                        baseRGB: cardRGB(for: card.track.id),
-                        liquidIntensity: liquidIntensity,
-                        glintIntensity: glintIntensity * twinkle,
-                        cardWidth: baseCardW * CGFloat(card.scale),
-                        isSelected: interactive && selectedItemId == card.id,
-                        floatAltitude: altitude,
-                        totalTiltY: totalTiltY
-                    )
-                    .rotationEffect(.degrees(card.rotateZ + floatRotZ))
-                    .rotation3DEffect(.degrees(totalTiltY), axis: (x: 0, y: 1, z: 0), perspective: 0.50)
-                    .rotation3DEffect(.degrees(card.tiltX + floatTiltX), axis: (x: 1, y: 0, z: 0), perspective: 0.50)
-                    .position(x: W * CGFloat(normX) + floatX, y: H * CGFloat(normY) + floatY)
-                    .allowsHitTesting(false)
+                    floatingCardView(idx: idx, card: card, W: W, H: H, baseCardW: baseCardW, theta: theta)
                 }
 
                 // 4. Refined Apple Vision Foreground Subject Cutout — 100% STATIC (pixel-locked to background!)
@@ -642,6 +617,51 @@ struct DepthCollagePosterCanvas: View {
                     }
             )
         }
+    }
+
+    @ViewBuilder
+    private func floatingCardView(
+        idx: Int,
+        card: DepthCardItem,
+        W: CGFloat,
+        H: CGFloat,
+        baseCardW: CGFloat,
+        theta: Double
+    ) -> some View {
+        let normX = min(max(card.x, 0.06), 0.94)
+        let normY = min(max(card.y, 0.08), 0.94)
+        let edgeMarginX = min(normX, 1.0 - normX)
+        let edgeMarginY = min(normY, 1.0 - normY)
+        let dampX = min(max((edgeMarginX - 0.14) / 0.12, 0.25), 1.0)
+        let dampY = min(max((edgeMarginY - 0.14) / 0.12, 0.35), 1.0)
+
+        let idxD = Double(idx)
+        let bobNorm = isLiveMotion ? sin(theta + idxD * 1.65) : 0.0
+        let altitude = -bobNorm
+        let floatY = CGFloat(isLiveMotion ? (bobNorm * 20.0 * Double(H / 1920.0) * dampY) : 0.0)
+        let floatX = CGFloat(isLiveMotion ? (cos(theta + idxD * 1.25) * 6.0 * Double(W / 1080.0) * dampX) : 0.0)
+        let floatTiltY = isLiveMotion ? (sin(theta + idxD * 1.15) * 6.2) : 0.0
+        let floatTiltX = isLiveMotion ? (cos(theta + idxD * 0.95) * 4.4) : 0.0
+        let floatRotZ = isLiveMotion ? (sin(theta + idxD * 1.40) * 2.0) : 0.0
+        let twinkle = isLiveMotion ? (0.84 + 0.16 * sin(theta * 2.0 + idxD * 1.9)) : 1.0
+        let totalTiltY = card.tiltY + floatTiltY
+
+        DepthLiquidMusicCard(
+            card: card,
+            artwork: artworks[card.track.id],
+            baseRGB: cardRGB(for: card.track.id),
+            liquidIntensity: liquidIntensity,
+            glintIntensity: glintIntensity * twinkle,
+            cardWidth: baseCardW * CGFloat(card.scale),
+            isSelected: interactive && selectedItemId == card.id,
+            floatAltitude: altitude,
+            totalTiltY: totalTiltY
+        )
+        .rotationEffect(.degrees(card.rotateZ + floatRotZ))
+        .rotation3DEffect(.degrees(totalTiltY), axis: (x: 0, y: 1, z: 0), perspective: 0.50)
+        .rotation3DEffect(.degrees(card.tiltX + floatTiltX), axis: (x: 1, y: 0, z: 0), perspective: 0.50)
+        .position(x: W * CGFloat(normX) + floatX, y: H * CGFloat(normY) + floatY)
+        .allowsHitTesting(false)
     }
 
     @ViewBuilder
