@@ -245,6 +245,7 @@ struct LyricStoryCardSheet: View {
                     subjectPopOut: enableDepthCutout,
                     showWatermark: showAuroraWatermark,
                     animPhase: liveAnimPhase,
+                    isLiveMotion: livePreviewPlaying,
                     selectedItemId: selectedDepthItemId,
                     interactive: true,
                     onSelect: { selectedDepthItemId = $0 },
@@ -1127,7 +1128,7 @@ struct LyricStoryCardSheet: View {
 
         let input = makeRenderInput()
         let renderedCG = await Task.detached(priority: .userInitiated) {
-            DepthPosterCoreRenderer.renderFrame(input: input, targetSize: input.aspect.renderSize, animPhase: 0)
+            DepthPosterCoreRenderer.renderFrame(input: input, targetSize: input.aspect.renderSize, animPhase: nil)
         }.value
 
         guard let renderedCG else {
@@ -1153,30 +1154,35 @@ struct LyricStoryCardSheet: View {
         if motionExportMode == .livePhoto {
             exportStatusLabel = "Menyimpan Apple Live Photo 3D..."
             do {
-                let flatCards = await Task.detached(priority: .userInitiated) {
-                    DepthPosterCoreRenderer.prepareFlatCards(for: input)
+                let liveSize = CGSize(width: fullSize.width * 0.75, height: fullSize.height * 0.75)
+                let (flatCards, preparedLiveBG) = await Task.detached(priority: .userInitiated) {
+                    (
+                        DepthPosterCoreRenderer.prepareFlatCards(for: input),
+                        DepthPosterCoreRenderer.prepareBackdrop(for: input, targetSize: liveSize)
+                    )
                 }.value
                 guard !Task.isCancelled else { return }
+                // Render still JPEG at exact frame-0 phase (0.0) so Apple Live Photo starts & ends with ZERO jump!
                 let stillCGOpt = await Task.detached(priority: .userInitiated) {
-                    DepthPosterCoreRenderer.renderFrame(input: input, targetSize: fullSize, animPhase: 0, preRenderedCards: flatCards)
+                    DepthPosterCoreRenderer.renderFrame(input: input, targetSize: fullSize, animPhase: 0.0, preRenderedCards: flatCards)
                 }.value
                 guard let stillCG = stillCGOpt else {
                     exportError = "Gagal merender foto utama Live Photo."
                     return
                 }
-                let liveSize = CGSize(width: fullSize.width * 0.75, height: fullSize.height * 0.75)
-                let totalFrames = 48
+                let totalFrames = 72
                 try await PosterVideoExporter.saveGenuineLivePhotoToPhotos(
                     stillCG: stillCG,
                     frameCount: totalFrames,
                     fps: 24,
                     renderFrameCG: { idx in
-                        let phase = Double(idx) / Double(max(1, totalFrames - 1))
+                        let phase = Double(idx) / Double(max(1, totalFrames))
                         return DepthPosterCoreRenderer.renderFrame(
                             input: input,
                             targetSize: liveSize,
                             animPhase: phase,
-                            preRenderedCards: flatCards
+                            preRenderedCards: flatCards,
+                            preparedBackdrop: preparedLiveBG
                         )
                     }
                 ) { p in
@@ -1204,11 +1210,14 @@ struct LyricStoryCardSheet: View {
 
         let targetTrack = primaryTrack
         let localAudio = await downloadManager.localURL(for: targetTrack.id)
-        let flatCards = await Task.detached(priority: .userInitiated) {
-            DepthPosterCoreRenderer.prepareFlatCards(for: input)
+        let videoSize = CGSize(width: fullSize.width * 0.75, height: fullSize.height * 0.75)
+        let (flatCards, preparedVideoBG) = await Task.detached(priority: .userInitiated) {
+            (
+                DepthPosterCoreRenderer.prepareFlatCards(for: input),
+                DepthPosterCoreRenderer.prepareBackdrop(for: input, targetSize: videoSize)
+            )
         }.value
         guard !Task.isCancelled else { return }
-        let videoSize = CGSize(width: fullSize.width * 0.75, height: fullSize.height * 0.75)
         let totalFrames = 72
         do {
             let mp4URL = try await PosterVideoExporter.exportAnimatedFramesWithMusic(
@@ -1220,12 +1229,13 @@ struct LyricStoryCardSheet: View {
                 session: authManager.session,
                 quality: player.preferredQuality,
                 renderFrameCG: { idx in
-                    let phase = Double(idx) / Double(max(1, totalFrames - 1))
+                    let phase = Double(idx) / Double(max(1, totalFrames))
                     return DepthPosterCoreRenderer.renderFrame(
                         input: input,
                         targetSize: videoSize,
                         animPhase: phase,
-                        preRenderedCards: flatCards
+                        preRenderedCards: flatCards,
+                        preparedBackdrop: preparedVideoBG
                     )
                 }
             ) { p in

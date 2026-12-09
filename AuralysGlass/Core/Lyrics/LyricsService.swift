@@ -281,7 +281,7 @@ actor LyricsService {
             searchComp?.queryItems = [URLQueryItem(name: "q", value: query)]
             guard let searchURL = searchComp?.url else { continue }
             var req = URLRequest(url: searchURL)
-            req.setValue("AuroraMusic/1.2.0 (iOS)", forHTTPHeaderField: "User-Agent")
+            req.setValue("AuroraMusic/1.3.0 (iOS)", forHTTPHeaderField: "User-Agent")
             req.timeoutInterval = 10
 
             guard let (data, response) = try? await URLSession.shared.data(for: req),
@@ -327,7 +327,7 @@ actor LyricsService {
 
     private func fetchLRCLIBPayload(url: URL) async -> LRCLIBPayload? {
         var req = URLRequest(url: url)
-        req.setValue("AuroraMusic/1.2.0 (iOS)", forHTTPHeaderField: "User-Agent")
+        req.setValue("AuroraMusic/1.3.0 (iOS)", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 10
 
         guard let (data, response) = try? await URLSession.shared.data(for: req),

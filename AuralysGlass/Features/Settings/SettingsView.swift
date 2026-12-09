@@ -207,7 +207,7 @@ struct SettingsView: View {
                         HStack {
                             Text("Aplikasi")
                             Spacer()
-                            Text("Aurora v1.2.0 (iOS • Liquid Glass)")
+                            Text("Aurora v1.3.0 (iOS • Liquid Glass)")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                         HStack {

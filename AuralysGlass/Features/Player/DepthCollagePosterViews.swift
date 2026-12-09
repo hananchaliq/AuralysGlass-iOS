@@ -168,6 +168,8 @@ struct DepthLiquidMusicCard: View {
     let glintIntensity: Double
     let cardWidth: CGFloat
     let isSelected: Bool
+    var floatAltitude: Double = 0.0
+    var totalTiltY: Double = 0.0
 
     private static let canonicalW: CGFloat = 210
     private static let canonicalH: CGFloat = 332
@@ -409,7 +411,19 @@ struct DepthLiquidMusicCard: View {
                     }
                 }
             )
-            .shadow(color: .black.opacity(0.34), radius: 16, y: 8)
+            // Dynamic Dual-Layer Feathered 3D Floating Shadow (shifts opposite tiltY & softens with levitation altitude!)
+            .shadow(
+                color: .black.opacity(min(max(0.42 - floatAltitude * 0.07, 0.25), 0.50)),
+                radius: CGFloat(20.0 + floatAltitude * 4.0),
+                x: CGFloat(-sin(totalTiltY * Double.pi / 180.0) * 14.0),
+                y: CGFloat(13.0 + floatAltitude * 4.0)
+            )
+            .shadow(
+                color: .black.opacity(min(max(0.18 - floatAltitude * 0.03, 0.10), 0.24)),
+                radius: 5,
+                x: CGFloat(-sin(totalTiltY * Double.pi / 180.0) * 4.0),
+                y: 4
+            )
 
             // True Photographic Anamorphic Optical Lens Flare on Top-Left Glass Shoulder (ZERO Gemini diamond!)
             if glintIntensity > 0.04 {
@@ -431,7 +445,8 @@ struct DepthLiquidMusicCard: View {
 /// Complete Interactive 3D Translucent Depth Collage Poster Canvas:
 /// - Genuine `.ultraThinMaterial` frosted translucent 3D Spotify Liquid Glass cards
 /// - Photographic anamorphic optical lens flare
-/// - Smooth Spatial 3D Live Photo Parallax (background zoom/drift + floating 3D cards + counter-parallax AI subject cutout!)
+/// - Floating-Panels-Only 3D Live Photo Levitation (background photo, AI subject cutout & watermark stay 100% STATIC
+///   so screen composition is NEVER distorted; ONLY the 1–5 3D glass panels gently float with dynamic soft shadows!)
 /// - Grab-point-preserving relative DragGesture (zero teleporting!)
 /// - Real Glossy Transparent+Fog Aurora App Icon Watermark at TOP-CENTER
 struct DepthCollagePosterCanvas: View {
@@ -450,6 +465,7 @@ struct DepthCollagePosterCanvas: View {
     let subjectPopOut: Bool
     let showWatermark: Bool
     let animPhase: Double
+    var isLiveMotion: Bool = false
     let selectedItemId: String?
     let interactive: Bool
     let onSelect: (String?) -> Void
@@ -471,25 +487,17 @@ struct DepthCollagePosterCanvas: View {
             let H = geo.size.height
             let baseCardFrac: Double = aspect == .square1x1 ? 0.27 : (aspect == .feed4x5 ? 0.32 : 0.38)
             let baseCardW = W * CGFloat(baseCardFrac)
-            let phaseRad = animPhase * Double.pi * 2.0
-            let clampedPhase = min(max(animPhase, 0.0), 1.0)
-            let liveAmp: Double = sin(clampedPhase * Double.pi)
-            let parallaxWaveX = sin(phaseRad) * liveAmp
-            let parallaxWaveY = cos(phaseRad) * liveAmp
+            let theta = min(max(animPhase, 0.0), 1.0) * Double.pi * 2.0
+            let liveFactor: Double = isLiveMotion ? 1.0 : 0.0
 
             ZStack {
-                // 1. Background Photo with Spatial Live Photo Parallax Drift & Breathing Zoom
+                // 1. Background Photo — 100% STATIC (ZERO zoom, ZERO drift, ZERO screen distortion!)
                 if let customBG {
                     Color.clear
                         .overlay {
                             Image(uiImage: customBG)
                                 .resizable()
                                 .scaledToFill()
-                                .scaleEffect(CGFloat(1.0 + 0.032 * liveAmp))
-                                .offset(
-                                    x: CGFloat(-3.5 * parallaxWaveX),
-                                    y: CGFloat(-2.2 * parallaxWaveY)
-                                )
                                 .blur(radius: CGFloat(bgBlur * 0.35))
                         }
                         .clipped()
@@ -513,15 +521,26 @@ struct DepthCollagePosterCanvas: View {
                 )
 
                 // 2. Behind-Subject Emoji Stickers
-                emojiLayer(inFront: false, W: W, H: H, phaseRad: phaseRad, liveAmp: liveAmp)
+                emojiLayer(inFront: false, W: W, H: H, phaseRad: theta, liveAmp: liveFactor)
 
-                // 3. 1–5 Floating 3D Translucent Liquid Glass Spotify Music Cards
+                // 3. 1–5 Floating 3D Translucent Liquid Glass Spotify Music Cards (ONLY these animate!)
                 ForEach(Array(cards.enumerated()), id: \.element.id) { idx, card in
-                    let floatY = CGFloat(sin(phaseRad + Double(idx) * 1.45) * 4.5 * liveAmp)
-                    let floatX = CGFloat(1.6 * parallaxWaveX + cos(phaseRad + Double(idx) * 1.2) * 1.2 * liveAmp)
-                    let floatTiltY = cos(phaseRad + Double(idx) * 1.1) * 3.4 * liveAmp
-                    let floatTiltX = sin(phaseRad + Double(idx) * 0.9) * 2.2 * liveAmp
-                    let twinkle = liveAmp > 0.001 ? (0.82 + 0.18 * sin(phaseRad * 2.0 + Double(idx) * 1.9)) : 1.0
+                    let normX = min(max(card.x, 0.06), 0.94)
+                    let normY = min(max(card.y, 0.08), 0.94)
+                    let edgeMarginX = min(normX, 1.0 - normX)
+                    let edgeMarginY = min(normY, 1.0 - normY)
+                    let dampX = min(max((edgeMarginX - 0.14) / 0.12, 0.25), 1.0)
+                    let dampY = min(max((edgeMarginY - 0.14) / 0.12, 0.35), 1.0)
+
+                    let bobNorm = isLiveMotion ? sin(theta + Double(idx) * 1.65) : 0.0
+                    let altitude = -bobNorm
+                    let floatY = CGFloat(isLiveMotion ? (bobNorm * 20.0 * Double(H / 1920.0) * dampY) : 0.0)
+                    let floatX = CGFloat(isLiveMotion ? (cos(theta + Double(idx) * 1.25) * 6.0 * Double(W / 1080.0) * dampX) : 0.0)
+                    let floatTiltY = isLiveMotion ? (sin(theta + Double(idx) * 1.15) * 6.2) : 0.0
+                    let floatTiltX = isLiveMotion ? (cos(theta + Double(idx) * 0.95) * 4.4) : 0.0
+                    let floatRotZ = isLiveMotion ? (sin(theta + Double(idx) * 1.40) * 2.0) : 0.0
+                    let twinkle = isLiveMotion ? (0.84 + 0.16 * sin(theta * 2.0 + Double(idx) * 1.9)) : 1.0
+                    let totalTiltY = card.tiltY + floatTiltY
 
                     DepthLiquidMusicCard(
                         card: card,
@@ -530,27 +549,24 @@ struct DepthCollagePosterCanvas: View {
                         liquidIntensity: liquidIntensity,
                         glintIntensity: glintIntensity * twinkle,
                         cardWidth: baseCardW * CGFloat(card.scale),
-                        isSelected: interactive && selectedItemId == card.id
+                        isSelected: interactive && selectedItemId == card.id,
+                        floatAltitude: altitude,
+                        totalTiltY: totalTiltY
                     )
-                    .rotationEffect(.degrees(card.rotateZ))
-                    .rotation3DEffect(.degrees(card.tiltY + floatTiltY), axis: (x: 0, y: 1, z: 0), perspective: 0.50)
+                    .rotationEffect(.degrees(card.rotateZ + floatRotZ))
+                    .rotation3DEffect(.degrees(totalTiltY), axis: (x: 0, y: 1, z: 0), perspective: 0.50)
                     .rotation3DEffect(.degrees(card.tiltX + floatTiltX), axis: (x: 1, y: 0, z: 0), perspective: 0.50)
-                    .position(x: W * CGFloat(card.x) + floatX, y: H * CGFloat(card.y) + floatY)
+                    .position(x: W * CGFloat(normX) + floatX, y: H * CGFloat(normY) + floatY)
                     .allowsHitTesting(false)
                 }
 
-                // 4. Refined Apple Vision Foreground Subject Cutout with Spatial Counter-Parallax!
+                // 4. Refined Apple Vision Foreground Subject Cutout — 100% STATIC (pixel-locked to background!)
                 if subjectPopOut, let subjectCutout {
                     Color.clear
                         .overlay {
                             Image(uiImage: subjectCutout)
                                 .resizable()
                                 .scaledToFill()
-                                .scaleEffect(CGFloat(1.0 + 0.024 * liveAmp))
-                                .offset(
-                                    x: CGFloat(4.8 * parallaxWaveX),
-                                    y: CGFloat(2.2 * parallaxWaveY)
-                                )
                         }
                         .clipped()
                         .shadow(
@@ -562,7 +578,7 @@ struct DepthCollagePosterCanvas: View {
                 }
 
                 // 5. Front-of-Subject Emoji Stickers
-                emojiLayer(inFront: true, W: W, H: H, phaseRad: phaseRad, liveAmp: liveAmp)
+                emojiLayer(inFront: true, W: W, H: H, phaseRad: theta, liveAmp: liveFactor)
 
                 // 6. Real Transparent+Fog Aurora App Icon Watermark at TOP-CENTER (clamped for all aspects!)
                 if showWatermark {
