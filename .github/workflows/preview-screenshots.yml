@@ -30,11 +30,15 @@ jobs:
           SIM_ID=$(xcrun simctl list devices available iPhone --json | python3 -c "
           import sys, json
           data = json.load(sys.stdin)
+          candidates = []
           for runtime, devices in sorted(data.get('devices', {}).items(), reverse=True):
               for d in devices:
-                  if d.get('isAvailable') and 'iPhone' in d.get('name', ''):
-                      print(d['udid'])
-                      sys.exit(0)
+                  name = d.get('name', '')
+                  if d.get('isAvailable') and 'iPhone' in name:
+                      candidates.append((0 if ('15 Pro' in name or '16 Pro' in name) and 'Max' not in name else 1, d['udid'], name))
+          candidates.sort(key=lambda x: x[0])
+          if candidates:
+              print(candidates[0][1])
           ")
           echo "SIM_ID=$SIM_ID" >> $GITHUB_ENV
           xcodebuild build \
@@ -71,9 +75,12 @@ jobs:
 
           capture "01_beranda.png" --preview-demo --preview-tab beranda
           capture "02_beranda_loupe.png" --preview-demo --preview-tab beranda --preview-lens --preview-lens-offset 0.45
-          capture "03_kamu_loupe.png" --preview-demo --preview-tab kamu --preview-lens
-          capture "04_liquid_settings.png" --preview-demo --preview-tab kamu --preview-lens --preview-liquid-settings
-          capture "05_player.png" --preview-demo --preview-player
+          capture "03_cari.png" --preview-demo --preview-tab cari
+          capture "04_pustaka.png" --preview-demo --preview-tab pustaka
+          capture "05_kamu_loupe.png" --preview-demo --preview-tab kamu --preview-lens
+          capture "06_player.png" --preview-demo --preview-player
+          capture "07_player_lyrics.png" --preview-demo --preview-lyrics
+          capture "08_liquid_settings.png" --preview-demo --preview-tab kamu --preview-lens --preview-liquid-settings
 
           ls -lh previews/
 
