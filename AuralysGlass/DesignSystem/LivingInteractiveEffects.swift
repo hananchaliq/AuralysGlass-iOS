@@ -44,10 +44,12 @@ struct TactileBounceButtonStyle: ButtonStyle {
     }
 }
 
-/// Live animated 3-bar fluid audio equalizer waveform synced to playback state.
-/// Automatically pauses at 0% CPU when paused or in static `--preview-demo` mode.
+/// Live beat-reactive audio equalizer waveform driven by real smoothed RMS audio energy (`0.0...1.0`).
+/// Automatically rests cleanly at 0% CPU when paused or in static `--preview-demo` mode.
 struct LiveAudioVisualizerBars: View {
     let isPlaying: Bool
+    var energy: Double = 0.0
+    var barCount: Int = 3
     var tint: Color = AuralysTheme.accentCyan
     var barWidth: CGFloat = 2.6
     var maxHeight: CGFloat = 14
@@ -55,23 +57,35 @@ struct LiveAudioVisualizerBars: View {
     private let isStaticPreview = ProcessInfo.processInfo.arguments.contains("--preview-demo")
 
     var body: some View {
+        let clampedEnergy = min(max(energy, 0.0), 1.0)
         if isPlaying && !isStaticPreview {
-            TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
                 let t = context.date.timeIntervalSinceReferenceDate
-                barsRow(heights: [
-                    waveHeight(t: t, freq: 7.4, phase: 0.0),
-                    waveHeight(t: t, freq: 9.2, phase: 1.7),
-                    waveHeight(t: t, freq: 6.6, phase: 3.1)
-                ])
+                let heights = (0..<max(3, barCount)).map { idx in
+                    beatBarHeight(index: idx, t: t, energy: clampedEnergy)
+                }
+                barsRow(heights: heights)
             }
         } else {
-            barsRow(heights: isPlaying ? [0.62, 1.0, 0.48] : [0.28, 0.38, 0.24])
+            let staticHeights: [CGFloat] = isPlaying
+                ? (0..<max(3, barCount)).map { idx in
+                    let base = [0.56, 0.94, 0.48, 0.78, 0.42][idx % 5]
+                    return CGFloat(min(1.0, max(0.24, base * (0.55 + clampedEnergy * 0.55))))
+                }
+                : Array(repeating: CGFloat(0.22), count: max(3, barCount))
+            barsRow(heights: staticHeights)
         }
     }
 
-    private func waveHeight(t: TimeInterval, freq: Double, phase: Double) -> CGFloat {
-        let raw = 0.5 + 0.5 * sin(t * freq + phase)
-        return CGFloat(0.24 + raw * 0.76)
+    private func beatBarHeight(index: Int, t: TimeInterval, energy: Double) -> CGFloat {
+        // Real RMS beat energy controls primary height; subtle per-band modulation gives natural spectrum spread
+        let bandWeights: [Double] = [0.88, 1.05, 0.78, 0.96, 0.72]
+        let bandFreqs: [Double] = [5.8, 7.6, 6.4, 8.2, 5.2]
+        let bandPhases: [Double] = [0.0, 1.35, 2.65, 3.85, 5.1]
+        let weight = bandWeights[index % bandWeights.count]
+        let mod = 0.62 + 0.38 * (0.5 + 0.5 * sin(t * bandFreqs[index % bandFreqs.count] + bandPhases[index % bandPhases.count]))
+        let driven = 0.16 + energy * 0.84 * weight * mod
+        return CGFloat(min(1.0, max(0.16, driven)))
     }
 
     private func barsRow(heights: [CGFloat]) -> some View {
@@ -79,7 +93,8 @@ struct LiveAudioVisualizerBars: View {
             ForEach(0..<heights.count, id: \.self) { idx in
                 Capsule()
                     .fill(tint)
-                    .frame(width: barWidth, height: max(3, maxHeight * heights[idx]))
+                    .frame(width: barWidth, height: max(2.5, maxHeight * heights[idx]))
+                    .animation(.easeOut(duration: 0.08), value: heights[idx])
             }
         }
         .frame(height: maxHeight, alignment: .bottom)

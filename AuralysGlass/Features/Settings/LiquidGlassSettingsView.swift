@@ -87,7 +87,7 @@ struct LiquidGlassSettingsView: View {
                             title: "Saturation",
                             valueText: "\(Int(config.saturation.rounded()))%",
                             value: $config.saturation,
-                            range: 100...220,
+                            range: 100...260,
                             step: 5
                         )
 
@@ -95,7 +95,7 @@ struct LiquidGlassSettingsView: View {
                             title: "Ukuran Keluar Lensa (Pop)",
                             valueText: String(format: "%.2fx", config.loupePop),
                             value: $config.loupePop,
-                            range: 0.95...1.25,
+                            range: 0.95...1.30,
                             step: 0.01
                         )
 

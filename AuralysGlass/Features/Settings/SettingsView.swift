@@ -10,11 +10,13 @@ struct SettingsView: View {
     @Environment(OfflineDownloadManager.self) private var downloadManager
     @Environment(ListeningStatsManager.self) private var statsManager
     @Environment(LiquidGlassConfig.self) private var glassConfig
+    @Environment(AuroraUpdateChecker.self) private var updateChecker
 
     @State private var filterText = ""
     @State private var showClearDownloadsConfirm = false
     @State private var cacheNotice: String?
     @State private var artworkCacheSize = "0 KB"
+    @State private var selectedCacheLimit: CacheStorageLimit = .mb100
     @State private var backupCopied = false
 
     var body: some View {
@@ -35,6 +37,14 @@ struct SettingsView: View {
                     }
                 }
                 .listRowBackground(AuralysTheme.cardSurface)
+
+                if updateChecker.shouldShowBanner {
+                    Section {
+                        AuroraUpdateBannerView()
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                            .listRowBackground(Color.clear)
+                    }
+                }
 
                 // YouTube Music Account Section
                 if matches("youtube music akun login keluar sinkronisasi") {
@@ -86,7 +96,7 @@ struct SettingsView: View {
                 }
 
                 // Tampilan & Optik Liquid Glass (iOS 26)
-                if matches("tampilan liquid glass refraksi chromatic blur bevel lensa optik dynamic island lirik") {
+                if matches("tampilan liquid glass refraksi chromatic blur bevel lensa optik") {
                     Section("Tampilan & Liquid Glass") {
                         Button {
                             Haptics.light()
@@ -104,11 +114,6 @@ struct SettingsView: View {
                                     .foregroundStyle(AuralysTheme.textTertiary)
                             }
                         }
-
-                        Toggle(isOn: $bindablePlayer.dynamicIslandLyricsEnabled) {
-                            Label("Dynamic Island Lirik Melayang", systemImage: "sparkles.tv")
-                        }
-                        .tint(AuralysTheme.accentCyan)
                     }
                     .listRowBackground(AuralysTheme.cardSurface)
                 }
@@ -159,6 +164,18 @@ struct SettingsView: View {
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
 
+                        Picker("Batas Cache Gambar & Stream", selection: $selectedCacheLimit) {
+                            ForEach(CacheStorageLimit.allCases) { limit in
+                                Text(limit.title).tag(limit)
+                            }
+                        }
+                        .onChange(of: selectedCacheLimit) { _, newLimit in
+                            Task {
+                                _ = await ImageCacheStore.shared.setCacheLimit(newLimit)
+                                artworkCacheSize = await ImageCacheStore.shared.diskCacheFormattedSize()
+                            }
+                        }
+
                         Button {
                             Task {
                                 await StreamExtractor.shared.clearCache()
@@ -202,26 +219,49 @@ struct SettingsView: View {
                 }
 
                 // Tentang Aurora
-                if matches("tentang aurora versi metrolist auvalys auralys") {
+                if matches("tentang aurora versi pembaruan update metrolist auvalys auralys") {
                     Section("Tentang Aurora") {
                         HStack {
                             Text("Aplikasi")
                             Spacer()
-                            Text("Aurora v1.4.0 (iOS • Liquid Glass)")
+                            Text("Aurora v1.5.0 (iOS • Liquid Glass)")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                         HStack {
                             Text("Core Engine")
                             Spacer()
-                            Text("Live DSP + Limiter • Smart Shuffle ✨ • 3-Device Sync")
+                            Text("AURORA_SYNC_V2 • Spotify Catalog • Listen Together")
                                 .foregroundStyle(AuralysTheme.accentMint)
                         }
                         HStack {
                             Text("Fitur Kreatif")
                             Spacer()
-                            Text("Poster 3D AI (1–5 Lagu + Live Photo) • 12 Audio FX")
+                            Text("Live Photo 3D v2 • 12 Audio FX • Multi-Source Lirik")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
+
+                        Button {
+                            Haptics.light()
+                            Task {
+                                await updateChecker.checkForUpdatesIfNeeded(force: true)
+                            }
+                        } label: {
+                            HStack {
+                                Label(
+                                    updateChecker.isChecking
+                                        ? "Memeriksa pembaruan..."
+                                        : (updateChecker.lastManualCheckNotice ?? "Cek Pembaruan Aurora"),
+                                    systemImage: "arrow.triangle.2.circlepath.circle"
+                                )
+                                Spacer()
+                                if updateChecker.isChecking {
+                                    ProgressView()
+                                        .tint(AuralysTheme.accentCyan)
+                                        .scaleEffect(0.8)
+                                }
+                            }
+                        }
+                        .disabled(updateChecker.isChecking)
                     }
                     .listRowBackground(AuralysTheme.cardSurface)
                 }
@@ -238,6 +278,7 @@ struct SettingsView: View {
         .navigationTitle("Pengaturan")
         .navigationBarTitleDisplayMode(.large)
         .task {
+            selectedCacheLimit = await ImageCacheStore.shared.currentCacheLimit()
             artworkCacheSize = await ImageCacheStore.shared.diskCacheFormattedSize()
         }
         .confirmationDialog(

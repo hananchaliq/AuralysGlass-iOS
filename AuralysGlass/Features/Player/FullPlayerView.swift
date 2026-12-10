@@ -13,6 +13,7 @@ struct FullPlayerView: View {
     @Environment(YTMusicAuthManager.self) private var authManager
     @Environment(OfflineDownloadManager.self) private var downloadManager
     @Environment(ListenTogetherManager.self) private var listenTogether
+    @Environment(ListeningStatsManager.self) private var statsManager
     @Environment(\.dismiss) private var dismiss
 
     @State private var centerMode: PlayerCenterMode = ProcessInfo.processInfo.arguments.contains("--preview-lyrics") ? .lyrics : .cover
@@ -20,6 +21,7 @@ struct FullPlayerView: View {
     @State private var showAudioFXSheet = false
     @State private var showStoryCardSheet = false
     @State private var showListenTogetherSheet = false
+    @State private var showAddToPlaylistSheet = false
     @State private var isDraggingScrubber = false
     @GestureState private var isScrubGestureActive = false
     @State private var dragProgress: Double = 0
@@ -28,7 +30,7 @@ struct FullPlayerView: View {
     @Namespace private var centerModeNS
 
     private var hasActiveModalSheet: Bool {
-        showQueueSheet || showAudioFXSheet || showStoryCardSheet || showListenTogetherSheet
+        showQueueSheet || showAudioFXSheet || showStoryCardSheet || showListenTogetherSheet || showAddToPlaylistSheet
     }
 
     private var displayedTime: Double {
@@ -45,7 +47,8 @@ struct FullPlayerView: View {
             AmbientMeshBackground(
                 artworkURL: player.currentTrack?.highResArtworkURL,
                 intensity: 1.0,
-                isBreathing: player.isPlaying && !hasActiveModalSheet
+                isBreathing: player.isPlaying && !hasActiveModalSheet,
+                beatEnergy: (player.isPlaying && !hasActiveModalSheet) ? player.audioEnergyLevel : 0
             )
 
             if let track = player.currentTrack {
@@ -170,6 +173,13 @@ struct FullPlayerView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showAddToPlaylistSheet) {
+            if let track = player.currentTrack {
+                AddToPlaylistSheet(track: track)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+        }
         .sheet(isPresented: $showAudioFXSheet) {
             NavigationStack {
                 AudioFXControlView()
@@ -205,22 +215,25 @@ struct FullPlayerView: View {
 
             Spacer()
 
-            // Codec + Tempo/Speed Badge (tappable to open Slowed/Sped Up FX!)
+            // Clean Aurora Music Brand Pill + Live Beat-Reactive Spectrum (tappable for Audio FX)
             Button {
                 Haptics.light()
                 showAudioFXSheet = true
             } label: {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(player.isPlayingOffline ? AuralysTheme.accentMint : AuralysTheme.accentCyan)
-                        .frame(width: 6, height: 6)
-                    let speedLabel = player.playbackRate == 1.0 ? "AD-FREE" : String(format: "%.2fx", player.playbackRate)
-                    Text("\(player.activeStreamBadge) • \(speedLabel)")
-                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                        .tracking(0.8)
-                        .foregroundStyle(.white.opacity(0.94))
+                HStack(spacing: 7) {
+                    LiveAudioVisualizerBars(
+                        isPlaying: player.isPlaying,
+                        energy: player.audioEnergyLevel,
+                        barCount: 3,
+                        tint: player.isPlayingOffline ? AuralysTheme.accentMint : .white.opacity(0.92),
+                        barWidth: 2.2,
+                        maxHeight: 11
+                    )
+                    Text("Aurora Music")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.95))
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 13)
                 .padding(.vertical, 7)
                 .liquidGlass(.capsule, interactive: true)
             }
@@ -230,16 +243,22 @@ struct FullPlayerView: View {
 
             Menu {
                 Button {
+                    showAddToPlaylistSheet = true
+                } label: {
+                    Label("Tambahkan ke Playlist...", systemImage: "text.badge.plus")
+                }
+
+                Button {
                     showStoryCardSheet = true
                 } label: {
-                    Label("Poster & Story Lirik", systemImage: "photo.on.rectangle.angled")
+                    Label("Buat Poster 3D", systemImage: "photo.on.rectangle.angled")
                 }
 
                 Button {
                     showListenTogetherSheet = true
                 } label: {
                     Label(
-                        listenTogether.isActive ? "Dengar Bersama (\(listenTogether.roomCode))" : "Dengar Bersama (Ruang Sync)",
+                        listenTogether.isActive ? "Dengar Bersama (\(listenTogether.roomCode))" : "Dengar Bersama",
                         systemImage: "person.2.wave.2"
                     )
                 }
@@ -247,7 +266,7 @@ struct FullPlayerView: View {
                 Button {
                     showAudioFXSheet = true
                 } label: {
-                    Label("EQ 5-Band, Tempo & Crossfade", systemImage: "slider.vertical.3")
+                    Label("Efek Suara & Tempo", systemImage: "slider.vertical.3")
                 }
 
                 Menu("Timer Tidur") {
@@ -266,7 +285,7 @@ struct FullPlayerView: View {
                     Button(role: .destructive) {
                         Task { await downloadManager.delete(trackID: track.id) }
                     } label: {
-                        Label("Hapus File Offline", systemImage: "trash")
+                        Label("Hapus dari Offline", systemImage: "trash")
                     }
                 } else {
                     Button {
@@ -278,7 +297,7 @@ struct FullPlayerView: View {
                             )
                         }
                     } label: {
-                        Label("Unduh Offline", systemImage: "arrow.down.circle")
+                        Label("Simpan Offline", systemImage: "arrow.down.circle")
                     }
                 }
             } label: {
@@ -306,6 +325,17 @@ struct FullPlayerView: View {
             VStack {
                 Spacer(minLength: 0)
                 ZStack {
+                    // Subtle beat-reactive ambient halo behind album artwork
+                    if player.isPlaying && player.audioEnergyLevel > 0.04 {
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .fill(Color.white.opacity(0.06 + player.audioEnergyLevel * 0.10))
+                            .frame(width: side * (0.98 + CGFloat(player.audioEnergyLevel * 0.04)),
+                                   height: side * (0.98 + CGFloat(player.audioEnergyLevel * 0.04)))
+                            .blur(radius: 26 + CGFloat(player.audioEnergyLevel * 14))
+                            .animation(.easeOut(duration: 0.12), value: player.audioEnergyLevel)
+                            .allowsHitTesting(false)
+                    }
+
                     CachedArtworkView(url: track.highResArtworkURL, cornerRadius: 24, maxPixelSize: 800)
                         .frame(width: side, height: side)
                         .overlay(
@@ -644,7 +674,7 @@ struct FullPlayerView: View {
                         .frame(height: 46)
                 }
             .buttonStyle(TactileBounceButtonStyle())
-            .accessibilityLabel("Lirik karaoke")
+            .accessibilityLabel("Lirik")
 
                 Button {
                     Haptics.light()
@@ -657,7 +687,7 @@ struct FullPlayerView: View {
                         .frame(height: 46)
                 }
                 .buttonStyle(TactileBounceButtonStyle())
-                .accessibilityLabel("Buat Poster Story Lirik")
+                .accessibilityLabel("Poster 3D")
 
                 Button {
                     Haptics.light()
@@ -683,7 +713,7 @@ struct FullPlayerView: View {
                         .frame(height: 46)
                 }
                 .buttonStyle(TactileBounceButtonStyle())
-                .accessibilityLabel("Ekualiser & Tempo FX")
+                .accessibilityLabel("Efek Suara")
 
                 Button {
                     Haptics.light()
@@ -714,7 +744,7 @@ struct FullPlayerView: View {
                     .frame(height: 46)
                 }
                 .buttonStyle(TactileBounceButtonStyle())
-                .accessibilityLabel("Unduh offline")
+                .accessibilityLabel("Simpan Offline")
 
                 Button {
                     Haptics.light()
@@ -727,7 +757,7 @@ struct FullPlayerView: View {
                         .frame(height: 46)
                 }
                 .buttonStyle(TactileBounceButtonStyle())
-                .accessibilityLabel("Antrean putar")
+                .accessibilityLabel("Antrean")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 4)

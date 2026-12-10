@@ -213,14 +213,14 @@ final class AuroraTests: XCTestCase {
     func testLiquidGlassConfigMatchesExactReferenceDefaults() {
         let config = LiquidGlassConfig()
         config.resetDefaults()
-        XCTAssertEqual(config.refraction, 13, accuracy: 0.001)
-        XCTAssertEqual(config.chromatic, 6, accuracy: 0.001)
-        XCTAssertEqual(config.bezelWidth, 20, accuracy: 0.001)
+        XCTAssertEqual(config.refraction, 18, accuracy: 0.001)
+        XCTAssertEqual(config.chromatic, 10, accuracy: 0.001)
+        XCTAssertEqual(config.bezelWidth, 26, accuracy: 0.001)
         XCTAssertEqual(config.barBlur, 7, accuracy: 0.001)
-        XCTAssertEqual(config.tintOpacity, 38, accuracy: 0.001)
-        XCTAssertEqual(config.saturation, 220, accuracy: 0.001)
-        XCTAssertEqual(config.loupePop, 1.06, accuracy: 0.001)
-        XCTAssertEqual(config.jelly, 0.70, accuracy: 0.001)
+        XCTAssertEqual(config.tintOpacity, 36, accuracy: 0.001)
+        XCTAssertEqual(config.saturation, 225, accuracy: 0.001)
+        XCTAssertEqual(config.loupePop, 1.18, accuracy: 0.001)
+        XCTAssertEqual(config.jelly, 0.85, accuracy: 0.001)
         XCTAssertFalse(config.alwaysShowLens)
         XCTAssertFalse(config.overLight)
         XCTAssertEqual(config.labels, ["Beranda", "Cari", "Pustaka", "Kamu"])
@@ -485,9 +485,8 @@ final class AuroraTests: XCTestCase {
                 bgBlur: 0,
                 liquidIntensity: 0.8,
                 glintIntensity: 0.9,
-                subjectDepthShadow: 0.7,
+                subjectDepthShadow: 0.9,
                 subjectPopOut: true,
-                showWatermark: true,
                 watermarkImage: nil,
                 cardIconImage: nil
             )
@@ -559,6 +558,38 @@ final class AuroraTests: XCTestCase {
         ]
         let scaled = LRCParser.scaleSyncedLines(raw, lrcDuration: 180, trackDuration: 240)
         XCTAssertEqual(scaled[1].timeSeconds ?? 0, 133.33, accuracy: 0.2)
+
+        // Tier 2 relaxed fuzzy match accepts regional/uploader mismatches while rejecting explicit instrumentals
+        let relaxedPass = LRCParser.evaluateRelaxedCandidate(
+            rawTitle: "Blinding Lights (Live Audio)",
+            rawArtist: "Music Uploads Channel",
+            trackDuration: 222,
+            candidateTitle: "Blinding Lights",
+            candidateArtist: "The Weeknd",
+            candidateDuration: 200,
+            candidateInstrumental: false,
+            syncedLyrics: syncedSample,
+            plainLyrics: nil
+        )
+        XCTAssertTrue(relaxedPass.valid)
+        XCTAssertTrue(relaxedPass.isSynced)
+
+        let relaxedInstrumental = LRCParser.evaluateRelaxedCandidate(
+            rawTitle: "Blinding Lights (Instrumental)",
+            rawArtist: "The Weeknd",
+            trackDuration: 200,
+            candidateTitle: "Blinding Lights",
+            candidateArtist: "The Weeknd",
+            candidateDuration: 200,
+            candidateInstrumental: false,
+            syncedLyrics: syncedSample,
+            plainLyrics: nil
+        )
+        XCTAssertFalse(relaxedInstrumental.valid)
+
+        let plainLines = LRCParser.parsePlainLines("Line one\n\nLine two\nLine three\nLine four")
+        XCTAssertEqual(plainLines.count, 4)
+        XCTAssertNil(plainLines[0].timeSeconds)
     }
 
     func testAuroraCloudSyncVaultEncodeDecodeAndConflictFreeMerge() {
@@ -789,6 +820,384 @@ final class AuroraTests: XCTestCase {
 
         XCTAssertTrue(MP4DurationNormalizer.normalizeFragmentedMP4File(at: tempURL))
         XCTAssertFalse(MP4DurationNormalizer.normalizeFragmentedMP4File(at: tempURL))
+    }
+
+    func testAuroraCloudSyncV2RawDeflateRoundTripAndLegacyV1Decoding() {
+        let t1 = Track(id: "vid1", title: "Monokrom", artist: "Tulus", durationSeconds: 215, thumbnailURL: URL(string: "https://i.ytimg.com/vi/vid1/hqdefault.jpg"))
+        let t2 = Track(id: "vid2", title: "Instant Crush", artist: "Daft Punk", durationSeconds: 337, thumbnailURL: URL(string: "https://i.ytimg.com/vi/vid2/hqdefault.jpg"))
+
+        let historyEntries = (0..<20).map { idx in
+            PlayHistoryEntry(
+                id: "h_\(idx)",
+                track: idx % 2 == 0 ? t1 : t2,
+                playedAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(idx * 180)),
+                listenedSeconds: 120
+            )
+        }
+        let playlist = LocalPlaylist(
+            id: "pl_v2_1",
+            title: "Malam Tenang",
+            tracks: [t1, t2],
+            isSyncedWithYTMusic: true,
+            remotePlaylistId: "PL_remote_v2",
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            updatedAt: Date(timeIntervalSince1970: 1_700_005_000)
+        )
+        let blob = PersistedStatsBlob(
+            history: historyEntries,
+            trackStats: [
+                "vid1": TrackPlayStat(track: t1, playCount: 12, totalSeconds: 2400, lastPlayedAt: Date(timeIntervalSince1970: 1_700_003_600)),
+                "vid2": TrackPlayStat(track: t2, playCount: 7, totalSeconds: 1800, lastPlayedAt: Date(timeIntervalSince1970: 1_700_003_000))
+            ],
+            activeDayKeys: ["2026-12-08", "2026-12-09", "2026-12-10"],
+            localPlaylists: [playlist],
+            deletedPlaylistIds: ["pl_deleted_old"],
+            removedPlaylistTracks: ["pl_v2_1": ["removed_vid_x"]]
+        )
+
+        let payload = AuroraCloudSync.buildPayload(from: blob)
+        let encoded = AuroraCloudSync.encode(payload)
+        XCTAssertNotNil(encoded)
+        XCTAssertTrue(encoded?.hasPrefix(AuroraCloudSync.prefixV2) == true)
+        XCTAssertLessThanOrEqual(encoded?.count ?? 9999, 4600)
+
+        // Verify Raw Deflate actually compresses significantly compared to uncompressed Base64 JSON
+        if let rawJSON = try? JSONEncoder().encode(payload), let encoded {
+            let uncompressedLen = AuroraCloudSync.prefixV2.count + rawJSON.base64EncodedString().count
+            XCTAssertLessThan(encoded.count, uncompressedLen)
+        }
+
+        let decoded = AuroraCloudSync.decode(from: encoded ?? "")
+        XCTAssertNotNil(decoded)
+        XCTAssertEqual(decoded?.v, 2)
+        XCTAssertEqual(decoded?.history.count, 20)
+        XCTAssertEqual(decoded?.playlists.first?.id, "pl_v2_1")
+        XCTAssertEqual(decoded?.playlists.first?.rpid, "PL_remote_v2")
+        XCTAssertNotNil(decoded?.playlists.first?.updatedAt)
+        XCTAssertEqual(decoded?.deletedPlaylistIds, ["pl_deleted_old"])
+        XCTAssertEqual(decoded?.removedPlaylistTracks["pl_v2_1"], ["removed_vid_x"])
+
+        // Legacy AURORA_SYNC_V1 uncompressed payload must still decode seamlessly into PayloadV2
+        let legacyJSON = #"{"v":1,"updatedAt":1700000000000,"activeDayKeys":["2026-12-09","2026-12-10"],"totalSeconds":420,"topTracks":[],"playlists":[{"id":"legacy_1","title":"V1 Mix","createdAt":1700000000000,"tracks":[]}]}"#
+        let legacyWire = AuroraCloudSync.prefixV1 + Data(legacyJSON.utf8).base64EncodedString()
+        let decodedLegacy = AuroraCloudSync.decode(from: legacyWire)
+        XCTAssertNotNil(decodedLegacy)
+        XCTAssertEqual(decodedLegacy?.activeDayKeys, ["2026-12-09", "2026-12-10"])
+        XCTAssertEqual(decodedLegacy?.playlists.first?.id, "legacy_1")
+        XCTAssertTrue(decodedLegacy?.history.isEmpty == true)
+    }
+
+    func testCrossOSStreakFormulaReturnsZeroWhenEmptyOrBroken() {
+        // Empty set MUST return 0 (never max(1, ...))
+        XCTAssertEqual(AuroraCloudSync.computeStreakFromDayKeys([], todayKey: "2026-12-10"), 0)
+
+        // Broken streak (last played 2 days ago) MUST return 0
+        XCTAssertEqual(
+            AuroraCloudSync.computeStreakFromDayKeys(["2026-12-06", "2026-12-07", "2026-12-08"], todayKey: "2026-12-10"),
+            0
+        )
+
+        // Active yesterday + 2 days ago (not yet listened today) -> 2
+        XCTAssertEqual(
+            AuroraCloudSync.computeStreakFromDayKeys(["2026-12-08", "2026-12-09"], todayKey: "2026-12-10"),
+            2
+        )
+
+        // Active 5 consecutive days ending today -> 5
+        XCTAssertEqual(
+            AuroraCloudSync.computeStreakFromDayKeys(
+                ["2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"],
+                todayKey: "2026-12-10"
+            ),
+            5
+        )
+
+        // Gap breaks streak cleanly at 2
+        XCTAssertEqual(
+            AuroraCloudSync.computeStreakFromDayKeys(["2026-12-04", "2026-12-09", "2026-12-10"], todayKey: "2026-12-10"),
+            2
+        )
+    }
+
+    func testAuroraCloudSyncHistoryMergeDeduplicationAndTombstones() {
+        let tA = Track(id: "tA", title: "Song A", artist: "Artist A", durationSeconds: 200)
+        let tB = Track(id: "tB", title: "Song B", artist: "Artist B", durationSeconds: 180)
+        let tC = Track(id: "tC", title: "Song C", artist: "Artist C", durationSeconds: 190)
+
+        let baseTime: TimeInterval = 1_700_000_040 // Same minute bucket as +10s
+        let local = PersistedStatsBlob(
+            history: [
+                PlayHistoryEntry(id: "loc_1", track: tA, playedAt: Date(timeIntervalSince1970: baseTime), listenedSeconds: 45)
+            ],
+            trackStats: [:],
+            activeDayKeys: ["2026-12-09"],
+            localPlaylists: [
+                LocalPlaylist(id: "pl_keep", title: "Old Title", tracks: [tA, tB], isSyncedWithYTMusic: false, remotePlaylistId: nil, createdAt: Date(timeIntervalSince1970: 100), updatedAt: Date(timeIntervalSince1970: 1000)),
+                LocalPlaylist(id: "pl_drop", title: "To Delete", tracks: [tA], isSyncedWithYTMusic: false, remotePlaylistId: nil, createdAt: Date(timeIntervalSince1970: 90))
+            ]
+        )
+
+        let remotePayload = AuroraCloudSync.PayloadV2(
+            v: 2,
+            updatedAt: 1_700_005_000_000,
+            activeDayKeys: ["2026-12-10"],
+            totalSeconds: 500,
+            topTracks: [],
+            history: [
+                // Collides in same (tA, minuteBucket) with larger listenedSeconds -> deduplicated into 1 entry
+                AuroraCloudSync.CompactHistory(id: "tA", t: "Song A", a: "Artist A", th: nil, d: 200, pa: Int64((baseTime + 8) * 1000), ls: 180),
+                // Separate minute bucket -> kept & sorted first (newest)
+                AuroraCloudSync.CompactHistory(id: "tC", t: "Song C", a: "Artist C", th: nil, d: 190, pa: Int64((baseTime + 300) * 1000), ls: 150)
+            ],
+            playlists: [
+                AuroraCloudSync.CompactPlaylist(
+                    id: "pl_keep",
+                    title: "Renamed On Android",
+                    createdAt: 100_000,
+                    updatedAt: 2_000_000,
+                    rpid: nil,
+                    tracks: [
+                        AuroraCloudSync.CompactTrack(id: "tA", t: "Song A", a: "Artist A", th: nil, d: 200),
+                        AuroraCloudSync.CompactTrack(id: "tC", t: "Song C", a: "Artist C", th: nil, d: 190)
+                    ]
+                )
+            ],
+            deletedPlaylistIds: ["pl_drop"],
+            removedPlaylistTracks: ["pl_keep": ["tB"]]
+        )
+
+        let merged = AuroraCloudSync.merge(local: local, remote: remotePayload)
+        // History deduplicated to 2 entries, sorted descending (tC newest, tA older with 180s)
+        XCTAssertEqual(merged.history.count, 2)
+        XCTAssertEqual(merged.history[0].track.id, "tC")
+        XCTAssertEqual(merged.history[1].track.id, "tA")
+        XCTAssertEqual(merged.history[1].listenedSeconds, 180, accuracy: 0.01)
+
+        // Deleted playlist removed & tracked in tombstones
+        XCTAssertEqual(merged.localPlaylists.count, 1)
+        XCTAssertTrue(merged.deletedPlaylistIds.contains("pl_drop"))
+
+        // Kept playlist renamed from newer updatedAt, tB removed via tombstone, tC added
+        let kept = merged.localPlaylists.first
+        XCTAssertEqual(kept?.title, "Renamed On Android")
+        XCTAssertEqual(kept?.tracks.map(\.id), ["tA", "tC"])
+
+        // Local re-add with strictly newer local updatedAt clears stale remote tombstone
+        let localReadded = PersistedStatsBlob(
+            history: [],
+            trackStats: [:],
+            activeDayKeys: [],
+            localPlaylists: [
+                LocalPlaylist(
+                    id: "pl_keep",
+                    title: "Local Re-add",
+                    tracks: [tA, tB],
+                    isSyncedWithYTMusic: false,
+                    remotePlaylistId: nil,
+                    createdAt: Date(timeIntervalSince1970: 100),
+                    updatedAt: Date(timeIntervalSince1970: 5000)
+                )
+            ]
+        )
+        let mergedReadd = AuroraCloudSync.merge(local: localReadded, remote: remotePayload)
+        XCTAssertTrue(mergedReadd.localPlaylists.first?.tracks.contains(where: { $0.id == "tB" }) == true)
+        XCTAssertNil(mergedReadd.removedPlaylistTracks["pl_keep"]?.first(where: { $0 == "tB" }))
+    }
+
+    func testListenTogetherNTPDriftCalculationAndInviteParsing() {
+        // NTP midpoint offset: serverNowMs - (reqStart + reqEnd) / 2
+        let offset = ListenTogetherSyncEngine.computeNTPOffsetMs(
+            serverNowMs: 1_700_000_500,
+            reqStartMs: 1_700_000_000,
+            reqEndMs: 1_700_000_200
+        )
+        XCTAssertEqual(offset, 400.0, accuracy: 0.001)
+
+        // Predicted target position compensates for elapsed time + NTP clock offset
+        let targetPlaying = ListenTogetherSyncEngine.predictedTargetPosition(
+            positionSeconds: 42.0,
+            isPlaying: true,
+            updatedAtMs: 1_700_000_000,
+            localNowMs: 1_700_001_600,
+            clockOffsetMs: 400.0
+        )
+        XCTAssertEqual(targetPlaying, 44.0, accuracy: 0.001)
+
+        let targetPaused = ListenTogetherSyncEngine.predictedTargetPosition(
+            positionSeconds: 42.0,
+            isPlaying: false,
+            updatedAtMs: 1_700_000_000,
+            localNowMs: 1_700_005_000,
+            clockOffsetMs: 400.0
+        )
+        XCTAssertEqual(targetPaused, 42.0, accuracy: 0.001)
+
+        // Drift < 0.20s -> aligned
+        XCTAssertEqual(
+            ListenTogetherSyncEngine.evaluateDriftCorrection(localPosition: 40.0, targetPosition: 40.12, isPlaying: true),
+            .aligned
+        )
+
+        // Drift in +0.20s..+1.40s (behind host) -> micro speed-up nudge (1.0 < rate <= 1.015)
+        if case .nudgeRate(let fastRate) = ListenTogetherSyncEngine.evaluateDriftCorrection(
+            localPosition: 40.0,
+            targetPosition: 40.65,
+            isPlaying: true
+        ) {
+            XCTAssertGreaterThan(fastRate, 1.0)
+            XCTAssertLessThanOrEqual(fastRate, 1.015)
+        } else {
+            XCTFail("Expected micro speed-up nudge for +0.65s drift")
+        }
+
+        // Drift in -0.20s..-1.40s (ahead of host) -> micro slow-down nudge (0.985 <= rate < 1.0)
+        if case .nudgeRate(let slowRate) = ListenTogetherSyncEngine.evaluateDriftCorrection(
+            localPosition: 40.85,
+            targetPosition: 40.0,
+            isPlaying: true
+        ) {
+            XCTAssertLessThan(slowRate, 1.0)
+            XCTAssertGreaterThanOrEqual(slowRate, 0.985)
+        } else {
+            XCTFail("Expected micro slow-down nudge for -0.85s drift")
+        }
+
+        // Drift > 1.50s -> hard seek
+        XCTAssertEqual(
+            ListenTogetherSyncEngine.evaluateDriftCorrection(localPosition: 40.0, targetPosition: 42.1, isPlaying: true),
+            .hardSeek(42.1)
+        )
+
+        // Deep link (query & path forms), Web link, LAN WebSocket URL normalization & strict room validation
+        XCTAssertEqual(
+            ListenTogetherSyncEngine.parseIncomingInvite("aurora-sync://listen?room=AUR-7421"),
+            .internetRoom("AUR-7421")
+        )
+        XCTAssertEqual(
+            ListenTogetherSyncEngine.parseIncomingInvite("aurora-sync://listen/AUR-8821"),
+            .internetRoom("AUR-8821")
+        )
+        XCTAssertEqual(
+            ListenTogetherSyncEngine.parseIncomingInvite("https://aurora.naan.my.id/listen/AUR-9912"),
+            .internetRoom("AUR-9912")
+        )
+        XCTAssertNil(ListenTogetherSyncEngine.parseIncomingInvite("https://evil.example.com/listen/AUR-9912"))
+        XCTAssertNil(ListenTogetherSyncEngine.parseIncomingInvite("custom://invalid"))
+        XCTAssertNil(ListenTogetherSyncEngine.sanitizeRoomCode("AUR-1234!"))
+        XCTAssertNil(ListenTogetherSyncEngine.sanitizeRoomCode("AUR-12😀3"))
+        XCTAssertEqual(ListenTogetherSyncEngine.sanitizeRoomCode("aur-ab12cd"), "AUR-AB12CD")
+        XCTAssertEqual(
+            ListenTogetherSyncEngine.normalizedLANWebSocketURL(from: "192.168.1.42")?.absoluteString,
+            "ws://192.168.1.42:41729"
+        )
+        XCTAssertEqual(
+            ListenTogetherSyncEngine.normalizedLANWebSocketURL(from: "ws://192.168.1.42")?.absoluteString,
+            "ws://192.168.1.42:41729"
+        )
+        XCTAssertEqual(
+            ListenTogetherSyncEngine.normalizedLANWebSocketURL(from: "ws://192.168.1.42:9000")?.absoluteString,
+            "ws://192.168.1.42:9000"
+        )
+    }
+
+    func testImageCacheStoreLRUDiskCapPruning() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aurora_cache_test_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let oldFile = tempDir.appendingPathComponent("oldest.img")
+        let midFile = tempDir.appendingPathComponent("middle.img")
+        let newFile = tempDir.appendingPathComponent("newest.img")
+        let payload = Data(repeating: 0xAB, count: 400)
+
+        try payload.write(to: oldFile)
+        try payload.write(to: midFile)
+        try payload.write(to: newFile)
+
+        let now = Date()
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-300)], ofItemAtPath: oldFile.path)
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-120)], ofItemAtPath: midFile.path)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: newFile.path)
+
+        let store = ImageCacheStore(diskDirectory: tempDir, initialLimit: .mb100)
+        let beforeSize = await store.diskCacheByteCount()
+        XCTAssertEqual(beforeSize, 1200)
+
+        let removed = await store.pruneDiskCacheIfNeeded(maxBytes: 850)
+        XCTAssertEqual(removed, 1)
+        let afterSize = await store.diskCacheByteCount()
+        XCTAssertLessThanOrEqual(afterSize, 850)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: midFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: newFile.path))
+        XCTAssertNil(CacheStorageLimit.unlimited.maxBytes)
+    }
+
+    func testSpotifyCatalogParserAndUpdateCheckerSemantics() {
+        let spotifyJSON = """
+        {
+          "tracks": {
+            "items": [
+              {
+                "id": "sp123456",
+                "name": "Blinding Lights",
+                "duration_ms": 200040,
+                "explicit": false,
+                "artists": [{ "name": "The Weeknd" }],
+                "album": {
+                  "name": "After Hours",
+                  "images": [{ "url": "https://i.scdn.co/image/test600" }]
+                }
+              }
+            ]
+          }
+        }
+        """.data(using: .utf8)!
+
+        let parsedSP = SpotifyCatalogService.parseSpotifySearchJSON(spotifyJSON)
+        XCTAssertEqual(parsedSP.count, 1)
+        XCTAssertEqual(parsedSP[0].id, "sp123456")
+        XCTAssertEqual(parsedSP[0].artist, "The Weeknd")
+        XCTAssertEqual(parsedSP[0].durationSeconds, 200.04, accuracy: 0.1)
+
+        // Semantic version comparison for in-app update banner
+        XCTAssertTrue(AuroraUpdateChecker.isVersion("1.5.1", newerThan: "1.5.0"))
+        XCTAssertTrue(AuroraUpdateChecker.isVersion("1.10.0", newerThan: "1.5.0"))
+        XCTAssertTrue(AuroraUpdateChecker.isVersion("v2.0.0", newerThan: "1.5.0"))
+        XCTAssertFalse(AuroraUpdateChecker.isVersion("1.5.0", newerThan: "1.5.0"))
+        XCTAssertFalse(AuroraUpdateChecker.isVersion("1.4.9", newerThan: "1.5.0"))
+
+        let releaseJSON = """
+        {
+          "platforms": {
+            "ios": {
+              "version": "1.6.0",
+              "downloadUrl": "https://aurora.naan.my.id/download/ios",
+              "changelog": ["Sync V2 lebih cepat", "Perbaikan audio DSP"]
+            }
+          }
+        }
+        """.data(using: .utf8)!
+        let update = AuroraUpdateChecker.parseReleaseUpdate(from: releaseJSON, currentVersion: "1.5.0")
+        XCTAssertEqual(update?.version, "1.6.0")
+        XCTAssertEqual(update?.downloadURL.absoluteString, "https://aurora.naan.my.id/download/ios")
+        XCTAssertEqual(update?.changelogLines.count, 2)
+
+        // Untrusted scheme or host MUST be rejected
+        let untrustedJSON = """
+        {
+          "platforms": {
+            "ios": {
+              "version": "1.6.0",
+              "downloadUrl": "http://evil.example.com/payload.ipa"
+            }
+          }
+        }
+        """.data(using: .utf8)!
+        XCTAssertNil(AuroraUpdateChecker.parseReleaseUpdate(from: untrustedJSON, currentVersion: "1.5.0"))
+        XCTAssertTrue(AuroraUpdateChecker.isTrustedDownloadURL(URL(string: "https://github.com/user/Aurora/releases")!))
+        XCTAssertFalse(AuroraUpdateChecker.isTrustedDownloadURL(URL(string: "http://aurora.naan.my.id/download")!))
     }
 
     /// Live end-to-end verification on iOS Simulator: resolves Tulus - Teh Hijau (`5F28ye50-Kc`)

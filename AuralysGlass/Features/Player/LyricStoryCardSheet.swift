@@ -95,7 +95,6 @@ struct LyricStoryCardSheet: View {
     @State private var customBackgroundImage: UIImage?
     @State private var subjectCutoutImage: UIImage?
     @State private var enableDepthCutout = true
-    @State private var showAuroraWatermark = true
     @State private var bgBlurRadius: Double = 0
     @State private var isExtractingCutout = false
     @State private var cutoutTask: Task<Void, Never>?
@@ -109,7 +108,7 @@ struct LyricStoryCardSheet: View {
 
     @State private var liquidIntensity: Double = 0.80
     @State private var glintIntensity: Double = 0.92
-    @State private var subjectDepthShadow: Double = 0.74
+    @State private var subjectDepthShadow: Double = 0.90
     @State private var livePreviewPlaying = false
     @State private var liveAnimPhase: Double = 0.0
     @State private var livePreviewTask: Task<Void, Never>?
@@ -243,7 +242,6 @@ struct LyricStoryCardSheet: View {
                     glintIntensity: glintIntensity,
                     subjectDepthShadow: subjectDepthShadow,
                     subjectPopOut: enableDepthCutout,
-                    showWatermark: showAuroraWatermark,
                     animPhase: liveAnimPhase,
                     isLiveMotion: livePreviewPlaying,
                     selectedItemId: selectedDepthItemId,
@@ -685,11 +683,11 @@ struct LyricStoryCardSheet: View {
                     get: { refCard?.liked ?? true },
                     set: { v in updateSelectedOrAllDepthCards { $0.liked = v } }
                 )) {
-                    Text("Tanda Disukai (Spotify ✓)")
+                    Text("Tanda Favorit (♥)")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
                 }
-                .tint(Color(red: 0.118, green: 0.843, blue: 0.376))
+                .tint(.white)
             }
 
             Divider().overlay(Color.white.opacity(0.08))
@@ -712,13 +710,6 @@ struct LyricStoryCardSheet: View {
                 ), range: 0...100, suffix: "%")
 
                 depthSliderRow("Blur Latar Foto", value: $bgBlurRadius, range: 0...32, suffix: "px")
-
-                Toggle(isOn: $showAuroraWatermark) {
-                    Text("Watermark Ikon Aurora (Tengah Atas)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                }
-                .tint(AuralysTheme.accentCyan)
             }
         }
     }
@@ -1105,7 +1096,6 @@ struct LyricStoryCardSheet: View {
             glintIntensity: glintIntensity,
             subjectDepthShadow: subjectDepthShadow,
             subjectPopOut: enableDepthCutout,
-            showWatermark: showAuroraWatermark,
             watermarkImage: UIImage(named: "AuroraWatermark")?.cgImage,
             cardIconImage: UIImage(named: "AuroraCardIcon")?.cgImage
         )

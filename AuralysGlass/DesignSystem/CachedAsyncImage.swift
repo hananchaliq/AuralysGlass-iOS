@@ -3,23 +3,49 @@ import SwiftUI
 import UIKit
 
 /// High-performance memory + disk artwork cache with off-main-thread thumbnail downsampling
-/// to keep scrolling locked at 60/120fps ProMotion with minimal RAM.
+/// and configurable LRU disk cap (`50 MB / 100 MB / 200 MB / Tanpa Batas`, default `100 MB`).
 actor ImageCacheStore {
     static let shared = ImageCacheStore()
+    static let cacheLimitDefaultsKey = "aurora_cache_limit_mb_v1"
 
     private let memoryCache = NSCache<NSString, UIImage>()
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
     private let diskDirectory: URL
+    private var cacheLimit: CacheStorageLimit
+    private var writesSinceLastPrune: Int = 0
 
-    private init() {
+    init(diskDirectory customDirectory: URL? = nil, initialLimit: CacheStorageLimit? = nil) {
         memoryCache.countLimit = 220
         memoryCache.totalCostLimit = 48 * 1024 * 1024
 
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let folder = caches.appendingPathComponent("AuroraArtworkCache", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        self.diskDirectory = folder
+        if let customDirectory {
+            self.diskDirectory = customDirectory
+        } else {
+            let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSTemporaryDirectory())
+            self.diskDirectory = caches.appendingPathComponent("AuroraArtworkCache", isDirectory: true)
+        }
+        try? FileManager.default.createDirectory(at: self.diskDirectory, withIntermediateDirectories: true)
+
+        if let initialLimit {
+            self.cacheLimit = initialLimit
+        } else if UserDefaults.standard.object(forKey: Self.cacheLimitDefaultsKey) != nil,
+                  let saved = CacheStorageLimit(rawValue: UserDefaults.standard.integer(forKey: Self.cacheLimitDefaultsKey)) {
+            self.cacheLimit = saved
+        } else {
+            self.cacheLimit = .mb100
+        }
+    }
+
+    func currentCacheLimit() -> CacheStorageLimit {
+        cacheLimit
+    }
+
+    @discardableResult
+    func setCacheLimit(_ limit: CacheStorageLimit) -> Int {
+        cacheLimit = limit
+        UserDefaults.standard.set(limit.rawValue, forKey: Self.cacheLimitDefaultsKey)
+        return pruneDiskCacheIfNeeded()
     }
 
     func image(for url: URL, maxPixelSize: CGFloat = 320) async -> UIImage? {
@@ -32,38 +58,102 @@ actor ImageCacheStore {
         }
 
         let diskPath = diskFileURL(for: url)
-        let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
+        let task = Task.detached(priority: .userInitiated) { () -> (UIImage?, Bool) in
             let rawData: Data
+            var didWrite = false
             if let diskData = try? Data(contentsOf: diskPath) {
                 rawData = diskData
+                // Touch modification date for accurate LRU retention
+                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: diskPath.path)
             } else {
                 var req = URLRequest(url: url)
                 req.cachePolicy = .returnCacheDataElseLoad
                 req.timeoutInterval = 14
                 guard let (fetched, _) = try? await URLSession.shared.data(for: req) else {
-                    return nil
+                    return (nil, false)
                 }
                 rawData = fetched
                 try? fetched.write(to: diskPath, options: .atomic)
+                didWrite = true
             }
 
-            guard let decoded = UIImage(data: rawData) else { return nil }
+            guard let decoded = UIImage(data: rawData) else { return (nil, didWrite) }
             let cropped = Self.trimLetterboxIfNeeded(decoded, url: url)
             let target = CGSize(width: maxPixelSize, height: maxPixelSize)
             if let thumb = await cropped.byPreparingThumbnail(ofSize: target) {
-                return thumb
+                return (thumb, didWrite)
             }
-            return cropped
+            return (cropped, didWrite)
         }
 
-        inFlight[cacheKey] = task
-        let result = await task.value
+        let wrappedTask = Task<UIImage?, Never> {
+            let (img, _) = await task.value
+            return img
+        }
+        inFlight[cacheKey] = wrappedTask
+        let (result, didWrite) = await task.value
         inFlight[cacheKey] = nil
 
         if let result {
             memoryCache.setObject(result, forKey: cacheKey as NSString)
         }
+        if didWrite {
+            writesSinceLastPrune += 1
+            if writesSinceLastPrune >= 8 {
+                writesSinceLastPrune = 0
+                _ = pruneDiskCacheIfNeeded()
+            }
+        }
         return result
+    }
+
+    /// Evicts oldest-accessed cached artwork files (LRU) whenever disk usage exceeds the configured byte limit.
+    @discardableResult
+    func pruneDiskCacheIfNeeded(maxBytes overrideMaxBytes: Int64? = nil) -> Int {
+        guard let limitBytes = overrideMaxBytes ?? cacheLimit.maxBytes, limitBytes > 0 else {
+            return 0
+        }
+
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: diskDirectory,
+            includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
+
+        struct Entry {
+            let url: URL
+            let size: Int64
+            let modifiedAt: Date
+        }
+
+        var entries: [Entry] = []
+        var totalBytes: Int64 = 0
+        for file in files {
+            guard let vals = try? file.resourceValues(forKeys: Set(keys)),
+                  vals.isRegularFile == true else { continue }
+            let size = Int64(vals.fileSize ?? 0)
+            let mod = vals.contentModificationDate ?? .distantPast
+            entries.append(Entry(url: file, size: size, modifiedAt: mod))
+            totalBytes += size
+        }
+
+        guard totalBytes > limitBytes else { return 0 }
+
+        // Sort oldest first (Least Recently Used)
+        entries.sort { $0.modifiedAt < $1.modifiedAt }
+
+        var removedCount = 0
+        for entry in entries {
+            guard totalBytes > limitBytes else { break }
+            if (try? FileManager.default.removeItem(at: entry.url)) != nil {
+                totalBytes -= entry.size
+                removedCount += 1
+            }
+        }
+        return removedCount
     }
 
     func clearDiskCache() {
@@ -75,12 +165,12 @@ actor ImageCacheStore {
         }
     }
 
-    func diskCacheFormattedSize() -> String {
+    func diskCacheByteCount() -> Int64 {
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: diskDirectory,
             includingPropertiesForKeys: [.fileSizeKey]
         ) else {
-            return "0 KB"
+            return 0
         }
         var total: Int64 = 0
         for file in files {
@@ -88,7 +178,11 @@ actor ImageCacheStore {
                 total += Int64(size)
             }
         }
-        return ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+        return total
+    }
+
+    func diskCacheFormattedSize() -> String {
+        ByteCountFormatter.string(fromByteCount: diskCacheByteCount(), countStyle: .file)
     }
 
     private func diskFileURL(for url: URL) -> URL {

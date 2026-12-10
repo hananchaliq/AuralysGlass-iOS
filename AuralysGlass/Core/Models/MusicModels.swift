@@ -148,6 +148,25 @@ struct LocalPlaylist: Identifiable, Codable, Hashable, Sendable {
     var isSyncedWithYTMusic: Bool
     var remotePlaylistId: String?
     let createdAt: Date
+    var updatedAt: Date?
+
+    init(
+        id: String,
+        title: String,
+        tracks: [Track],
+        isSyncedWithYTMusic: Bool,
+        remotePlaylistId: String?,
+        createdAt: Date,
+        updatedAt: Date? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.tracks = tracks
+        self.isSyncedWithYTMusic = isSyncedWithYTMusic
+        self.remotePlaylistId = remotePlaylistId
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
 }
 
 enum ShelfLayout: String, Sendable {
@@ -178,10 +197,41 @@ struct CollectionDetail: Sendable {
 // MARK: - Search
 
 enum SearchScope: String, CaseIterable, Identifiable {
-    case youtube = "YouTube"
+    case youtube = "Online"
     case perangkat = "Perangkat"
 
     var id: String { rawValue }
+}
+
+enum SearchSource: String, CaseIterable, Identifiable, Sendable {
+    case all = "Semua"
+    case ytMusic = "YT Music"
+    case spotify = "Spotify"
+
+    var id: String { rawValue }
+}
+
+enum CacheStorageLimit: Int, CaseIterable, Identifiable, Codable, Sendable {
+    case mb50 = 50
+    case mb100 = 100
+    case mb200 = 200
+    case unlimited = 0
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .mb50: return "50 MB"
+        case .mb100: return "100 MB"
+        case .mb200: return "200 MB"
+        case .unlimited: return "Tanpa Batas"
+        }
+    }
+
+    var maxBytes: Int64? {
+        guard rawValue > 0 else { return nil }
+        return Int64(rawValue) * 1024 * 1024
+    }
 }
 
 enum SearchFilter: String, CaseIterable, Identifiable, Sendable {

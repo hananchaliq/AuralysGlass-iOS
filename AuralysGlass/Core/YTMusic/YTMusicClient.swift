@@ -348,11 +348,17 @@ final class YTMusicClient: Sendable {
     }
 
     private static func findSyncBlob(in node: Any) -> String? {
-        var best: String?
+        var bestV2: String?
+        var bestV1: String?
         func consider(_ candidate: String) {
-            guard candidate.contains(AuroraCloudSync.prefix) else { return }
-            if best == nil || candidate.count > (best?.count ?? 0) {
-                best = candidate
+            if candidate.contains(AuroraCloudSync.prefixV2) {
+                if bestV2 == nil || candidate.count > (bestV2?.count ?? 0) {
+                    bestV2 = candidate
+                }
+            } else if candidate.contains(AuroraCloudSync.prefixV1) {
+                if bestV1 == nil || candidate.count > (bestV1?.count ?? 0) {
+                    bestV1 = candidate
+                }
             }
         }
         func walk(_ current: Any) {
@@ -375,7 +381,7 @@ final class YTMusicClient: Sendable {
             }
         }
         walk(node)
-        return best
+        return bestV2 ?? bestV1
     }
 
     func fetchLibraryAlbums(session: YTMusicSession?) async throws -> [MusicCollectionItem] {
@@ -509,6 +515,30 @@ final class YTMusicClient: Sendable {
         )
     }
 
+    func renamePlaylist(
+        playlistId: String,
+        title: String,
+        session: YTMusicSession?
+    ) async throws {
+        guard let session, session.isValid else {
+            throw YTMusicError.notAuthenticated
+        }
+        let cleanId = playlistId.hasPrefix("VL") ? String(playlistId.dropFirst(2)) : playlistId
+        _ = try await post(
+            endpoint: "browse/edit_playlist",
+            body: [
+                "playlistId": cleanId,
+                "actions": [
+                    [
+                        "action": "ACTION_SET_PLAYLIST_NAME",
+                        "playlistName": title
+                    ]
+                ]
+            ],
+            session: session
+        )
+    }
+
     // MARK: - Radio / Up Next & Lyrics Browse
 
     func fetchNextInfo(
@@ -558,6 +588,20 @@ final class YTMusicClient: Sendable {
             session: session
         )
         return InnerTubeParser.parseBrowseLyricsText(from: json)
+    }
+
+    /// Resolves the YouTube Music lyrics browse tab for `videoId` and fetches official plain lyrics text.
+    func fetchYTMusicPlainLyrics(videoId: String, session: YTMusicSession?) async throws -> String? {
+        let nextInfo = try await fetchNextInfo(
+            videoId: videoId,
+            playlistId: nil,
+            preferPopularFamiliarMix: false,
+            session: session
+        )
+        guard let browseId = nextInfo.lyricsBrowseId, !browseId.isEmpty else {
+            return nil
+        }
+        return try await fetchYTMusicPlainLyrics(browseId: browseId, session: session)
     }
 
     // MARK: - Account Actions (Sync Like / Profile)

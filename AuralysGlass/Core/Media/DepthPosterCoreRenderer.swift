@@ -5,20 +5,21 @@ import UIKit
 
 /// Pure CoreGraphics + CoreImage (`CIPerspectiveTransform`) 3D Translucent Liquid Glass Poster Renderer for iOS.
 /// Features:
-/// - Pre-rendered `PreparedBackdrop` static cache (5x-10x faster Live Photo & MP4 export + flat RAM via autoreleasepool!)
-/// - GENUINE translucent frosted backdrop blur refracting real background sky/clouds inside every 3D-tilted card!
-/// - Flagship Spotify-grade mini-player card UI (emerald ✓ liked pill, Shuffle + |◄ + White Circle Pause + ►| + Repeat, Aurora Lossless strip)
-/// - Photographic Anamorphic Optical Lens Flare (razor-thin tapered light needles + airy circular mist core in `.screen` blend mode)
-/// - Floating-Panels-Only 3D Live Photo Levitation: background, AI foreground subject & watermark stay 100% STATIC (zero distortion!)
-///   while ONLY the 1–5 3D glass panels levitate smoothly with dynamic dual-layer altitude-reactive 3D drop shadows!
-/// - Real Glossy Transparent+Fog Aurora App Icon Watermark at TOP-CENTER
+/// - Pre-rendered `PreparedBackdrop` static cache (fast Live Photo & MP4 export + flat RAM via autoreleasepool)
+/// - Natural translucent frosted glass cards softly inheriting photo tone + subtle album cover warmth
+/// - Clean minimalist Aurora card layout (top-left logo + `Aurora`, `...`, square art, title/artist + outline heart, thin scrubber, `<< || >>`)
+/// - Real feathered Subject Drop/Contact Shadow projected between 3D music cards and foreground cutout
+/// - Subtle living parallax motion across background, 3D floating cards, and foreground subject cutout
+/// - Permanent unremovable glossy Aurora watermark at TOP-CENTER
 enum DepthPosterCoreRenderer {
     private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
 
     struct PreparedBackdrop: @unchecked Sendable {
         let size: CGSize
+        let rawBackdropCG: CGImage?
         let baseWithVignetteCG: CGImage?
         let frostedBackdropCG: CGImage?
+        let subjectShadowCG: CGImage?
     }
 
     struct RenderInput: Sendable {
@@ -34,15 +35,14 @@ enum DepthPosterCoreRenderer {
         let glintIntensity: Double
         let subjectDepthShadow: Double
         let subjectPopOut: Bool
-        let showWatermark: Bool
         let watermarkImage: CGImage?
         let cardIconImage: CGImage?
     }
 
-    // MARK: - Luminous Pastel Dominant Cover Color Extraction (Frosted Apple Liquid Glass Palette!)
+    // MARK: - Natural Translucent Warmth Cover Color Extraction (Soft Frosted Glass Palette)
 
     static func dominantRGB(from cgImage: CGImage?) -> (r: CGFloat, g: CGFloat, b: CGFloat) {
-        guard let cgImage else { return (0.62, 0.66, 0.72) }
+        guard let cgImage else { return (0.72, 0.74, 0.78) }
         let side = 16
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let cs = CGColorSpaceCreateDeviceRGB()
@@ -55,7 +55,7 @@ enum DepthPosterCoreRenderer {
             space: cs,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else {
-            return (0.62, 0.66, 0.72)
+            return (0.72, 0.74, 0.78)
         }
         ctx.interpolationQuality = .medium
         ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
@@ -73,14 +73,18 @@ enum DepthPosterCoreRenderer {
                 count += 1
             }
         }
-        guard count > 0 else { return (0.62, 0.66, 0.72) }
-        // Luminous frosted pastel tint (never muddy dark brown!) so real blurred sky shines cleanly through!
+        guard count > 0 else { return (0.72, 0.74, 0.78) }
+        // Natural airy warmth: softly inherits album cover hue without dark/muddy or clashing saturation
         let avgR = (rSum / count) / 255.0
         let avgG = (gSum / count) / 255.0
         let avgB = (bSum / count) / 255.0
-        let r = min(max(avgR * 0.62 + 0.28, 0.30), 0.84)
-        let g = min(max(avgG * 0.62 + 0.28, 0.30), 0.84)
-        let b = min(max(avgB * 0.62 + 0.30, 0.32), 0.86)
+        let luma = avgR * 0.299 + avgG * 0.587 + avgB * 0.114
+        let softR = avgR * 0.48 + luma * 0.52
+        let softG = avgG * 0.48 + luma * 0.52
+        let softB = avgB * 0.48 + luma * 0.52
+        let r = min(max(softR * 0.46 + 0.44, 0.46), 0.88)
+        let g = min(max(softG * 0.46 + 0.43, 0.45), 0.88)
+        let b = min(max(softB * 0.46 + 0.44, 0.46), 0.89)
         return (CGFloat(r), CGFloat(g), CGFloat(b))
     }
 
@@ -188,9 +192,9 @@ enum DepthPosterCoreRenderer {
                 let lifted: CIImage
                 if let cc = CIFilter(name: "CIColorControls") {
                     cc.setValue(ci, forKey: kCIInputImageKey)
-                    cc.setValue(1.16, forKey: kCIInputSaturationKey)
-                    cc.setValue(0.055, forKey: kCIInputBrightnessKey)
-                    cc.setValue(0.96, forKey: kCIInputContrastKey)
+                    cc.setValue(1.12, forKey: kCIInputSaturationKey)
+                    cc.setValue(0.045, forKey: kCIInputBrightnessKey)
+                    cc.setValue(0.97, forKey: kCIInputContrastKey)
                     lifted = cc.outputImage?.cropped(to: CGRect(x: 0, y: 0, width: wF, height: hF)) ?? ci
                 } else {
                     lifted = ci
@@ -198,7 +202,7 @@ enum DepthPosterCoreRenderer {
                 return sharedCIContext.createCGImage(lifted, from: CGRect(x: 0, y: 0, width: wF, height: hF))
             }()
 
-            // 3. Bake airy daylight vignette onto static backdrop once (zero per-frame gradient redraw!)
+            // 3. Bake airy daylight vignette onto static backdrop once
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1.0
             format.opaque = true
@@ -211,25 +215,66 @@ enum DepthPosterCoreRenderer {
                 } else {
                     drawAtmosphericFallbackBackdrop(in: fullRect, ctx: ctx)
                 }
-                if let vig = CGGradient(
-                    colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                    colors: [
-                        UIColor.black.withAlphaComponent(0.10).cgColor,
-                        UIColor.clear.cgColor,
-                        UIColor.black.withAlphaComponent(0.24).cgColor
-                    ] as CFArray,
-                    locations: [0.0, 0.50, 1.0]
-                ) {
-                    ctx.drawLinearGradient(vig, start: .zero, end: CGPoint(x: 0, y: hF), options: [])
-                }
+                drawAiryVignette(in: fullRect, ctx: ctx)
             }.cgImage
+
+            // 4. Pre-bake feathered black silhouette of foreground AI cutout for real 3D contact/drop shadow!
+            let subjectShadowCG: CGImage? = {
+                guard input.subjectPopOut, let cutout = input.subjectCutout else { return nil }
+                return makeFeatheredSubjectShadow(cutout: cutout, canvasSize: snappedSize)
+            }()
 
             return PreparedBackdrop(
                 size: snappedSize,
+                rawBackdropCG: rawBackdropCG,
                 baseWithVignetteCG: baseWithVignetteCG,
-                frostedBackdropCG: frostedBackdropCG
+                frostedBackdropCG: frostedBackdropCG,
+                subjectShadowCG: subjectShadowCG
             )
         }
+    }
+
+    private static func drawAiryVignette(in rect: CGRect, ctx: CGContext) {
+        if let vig = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            colors: [
+                UIColor.black.withAlphaComponent(0.09).cgColor,
+                UIColor.clear.cgColor,
+                UIColor.black.withAlphaComponent(0.22).cgColor
+            ] as CFArray,
+            locations: [0.0, 0.52, 1.0]
+        ) {
+            ctx.drawLinearGradient(vig, start: .zero, end: CGPoint(x: 0, y: rect.height), options: [])
+        }
+    }
+
+    private static func makeFeatheredSubjectShadow(cutout: CGImage, canvasSize: CGSize) -> CGImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: canvasSize, format: format)
+        guard let alphaCroppedCG = renderer.image(actions: { uiCtx in
+            let ctx = uiCtx.cgContext
+            ctx.interpolationQuality = .high
+            drawCoverCropped(cgImage: cutout, in: CGRect(origin: .zero, size: canvasSize), blurRadius: 0, ctx: ctx)
+        }).cgImage else { return nil }
+
+        let alphaCI = CIImage(cgImage: alphaCroppedCG)
+        let extent = CGRect(origin: .zero, size: canvasSize)
+        // Zero out RGB channels to pure black while keeping exact cutout alpha matte
+        guard let blackMatte = CIFilter(name: "CIColorMatrix") else { return nil }
+        blackMatte.setValue(alphaCI, forKey: kCIInputImageKey)
+        blackMatte.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputRVector")
+        blackMatte.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputGVector")
+        blackMatte.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputBVector")
+        blackMatte.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+        guard let silhouette = blackMatte.outputImage else { return nil }
+
+        let blurSigma = max(10.0, 22.0 * Double(canvasSize.width / 1080.0))
+        let blurred = silhouette
+            .applyingGaussianBlur(sigma: blurSigma)
+            .cropped(to: extent)
+        return sharedCIContext.createCGImage(blurred, from: extent)
     }
 
     // MARK: - Complete Poster Frame Render (1080p HD PNG / Genuine Apple Live Photo / 3D Floating MP4)
@@ -249,9 +294,12 @@ enum DepthPosterCoreRenderer {
             let hF = CGFloat(H)
             let snappedSize = CGSize(width: wF, height: hF)
 
-            // Seamless Floating-Panels-Only 3D Live Photo choreography:
-            // Background photo, foreground AI subject cutout, and Aurora watermark stay 100% STATIC (zero distortion!).
-            // ONLY the 1–5 floating 3D Liquid Glass music cards (+ subtle optional stickers) levitate smoothly!
+            // Living 3D Depth Parallax Choreography (Live Photo + MP4):
+            // - Background: subtle opposite micro-parallax (scale 1.024, tx/ty ±3pt)
+            // - 1–5 Music Cards: smooth out-of-phase 3D levitation + tilt sway + traveling corner glint
+            // - Foreground Subject Cutout + Real Contact Shadow: subtle living depth breathing
+            //   (scale 1.016 + 0.010 * sin(theta), tx ±4pt, ty ±5pt, rot ±0.35°)
+            // - Permanent Aurora Watermark stays crisp & locked at top-center
             let isLive = animPhase != nil
             let clampedPhase = min(max(animPhase ?? 0.0, 0.0), 1.0)
             let theta = clampedPhase * Double.pi * 2.0
@@ -276,8 +324,25 @@ enum DepthPosterCoreRenderer {
                 ctx.interpolationQuality = .high
                 let fullRect = CGRect(x: 0, y: 0, width: wF, height: hF)
 
-                // 1. Rock-Solid Static Background Photo + Vignette (ZERO zoom, ZERO drift!)
-                if let baseWithVignetteCG = backdrop.baseWithVignetteCG {
+                // 1. Background Photo + Subtle Counter-Parallax when Live
+                if isLive, let rawBG = backdrop.rawBackdropCG {
+                    let bgZoom: CGFloat = 1.024
+                    let bgTx = CGFloat(-sin(theta) * 3.0) * (wF / 390.0)
+                    let bgTy = CGFloat(-cos(theta) * 3.0) * (hF / 844.0)
+                    let drawW = wF * bgZoom
+                    let drawH = hF * bgZoom
+                    let dst = CGRect(
+                        x: (wF - drawW) * 0.5 + bgTx,
+                        y: (hF - drawH) * 0.5 + bgTy,
+                        width: drawW,
+                        height: drawH
+                    )
+                    ctx.saveGState()
+                    ctx.clip(to: fullRect)
+                    UIImage(cgImage: rawBG).draw(in: dst)
+                    ctx.restoreGState()
+                    drawAiryVignette(in: fullRect, ctx: ctx)
+                } else if let baseWithVignetteCG = backdrop.baseWithVignetteCG {
                     UIImage(cgImage: baseWithVignetteCG).draw(in: fullRect)
                 } else {
                     drawAtmosphericFallbackBackdrop(in: fullRect, ctx: ctx)
@@ -286,7 +351,7 @@ enum DepthPosterCoreRenderer {
                 // 2. Behind-Subject Emoji Stickers
                 drawEmojis(input.emojis.filter { !$0.inFrontOfSubject }, canvasSize: snappedSize, phaseRad: theta, liveAmp: liveFactor, ctx: ctx)
 
-                // 3. 1–5 Floating 3D Translucent Liquid Glass Spotify Music Cards (ONLY these animate!)
+                // 3. 1–5 Floating 3D Translucent Liquid Glass Music Cards
                 let baseCardW: CGFloat = input.aspect == .square1x1 ? wF * 0.27 : (input.aspect == .feed4x5 ? wF * 0.32 : wF * 0.38)
                 for (idx, card) in input.cards.prefix(5).enumerated() {
                     let normX = min(max(card.x, 0.06), 0.94)
@@ -299,12 +364,13 @@ enum DepthPosterCoreRenderer {
 
                     let bobNorm = isLive ? sin(theta + Double(idx) * 1.65) : 0.0
                     let altitude = -bobNorm // +1 at peak lift, -1 at lowest dip
-                    let floatY = CGFloat(isLive ? (bobNorm * 20.0 * Double(hF / 1920.0) * dampY) : 0.0)
-                    let floatX = CGFloat(isLive ? (cos(theta + Double(idx) * 1.25) * 6.0 * Double(wF / 1080.0) * dampX) : 0.0)
-                    let floatTiltY = isLive ? (sin(theta + Double(idx) * 1.15) * 6.2) : 0.0
-                    let floatTiltX = isLive ? (cos(theta + Double(idx) * 0.95) * 4.4) : 0.0
-                    let floatRotZ = isLive ? (sin(theta + Double(idx) * 1.40) * 2.0) : 0.0
+                    let floatY = CGFloat(isLive ? (bobNorm * 13.0 * Double(hF / 844.0) * dampY) : 0.0)
+                    let floatX = CGFloat(isLive ? (cos(theta + Double(idx) * 1.25) * 4.5 * Double(wF / 390.0) * dampX) : 0.0)
+                    let floatTiltY = isLive ? (sin(theta + Double(idx) * 1.15) * 5.2) : 0.0
+                    let floatTiltX = isLive ? (cos(theta + Double(idx) * 0.95) * 3.8) : 0.0
+                    let floatRotZ = isLive ? (sin(theta + Double(idx) * 1.40) * 1.6) : 0.0
                     let twinkle = isLive ? (0.84 + 0.16 * sin(theta * 2.0 + Double(idx) * 1.9)) : 1.0
+                    let glintSlide = isLive ? (0.065 * sin(theta + Double(idx) * 1.35)) : 0.0
 
                     let flatCard: CGImage
                     if let cached = preRenderedCards?[card.id] {
@@ -337,29 +403,50 @@ enum DepthPosterCoreRenderer {
                         altitude: altitude,
                         liquidIntensity: input.liquidIntensity,
                         glintIntensity: input.glintIntensity * twinkle,
+                        glintSlide: glintSlide,
                         ctx: ctx
                     )
                 }
 
-                // 4. Refined Apple Vision Foreground Subject Cutout — 100% STATIC (pixel-locked to background!)
+                // 4. Real Subject Drop/Contact Shadow (behind sharp foreground cutout, IN FRONT OF 3D cards!)
+                //    + Refined Apple Vision Foreground Subject Cutout with subtle living depth breathing
                 if input.subjectPopOut, let cutout = input.subjectCutout {
-                    ctx.saveGState()
-                    if input.subjectDepthShadow > 0.02 {
-                        ctx.setShadow(
-                            offset: CGSize(width: 0, height: hF * 0.008 * CGFloat(input.subjectDepthShadow)),
-                            blur: wF * 0.026 * CGFloat(input.subjectDepthShadow),
-                            color: UIColor.black.withAlphaComponent(0.48 * input.subjectDepthShadow).cgColor
-                        )
+                    let fgScale: CGFloat = isLive ? CGFloat(1.016 + 0.010 * sin(theta)) : 1.0
+                    let fgTx: CGFloat = isLive ? CGFloat(sin(theta) * 4.0) * (wF / 390.0) : 0
+                    let fgTy: CGFloat = isLive ? CGFloat(cos(theta) * 5.0) * (hF / 844.0) : 0
+                    let fgRotRad: CGFloat = isLive ? CGFloat(sin(theta) * 0.35 * Double.pi / 180.0) : 0
+
+                    // 4a. Feathered silhouette drop/contact shadow (+8, +12 offset, blur ~22, alpha ~0.38)
+                    let shadowAlpha = CGFloat(min(max(0.42 * input.subjectDepthShadow, 0.0), 0.50))
+                    if shadowAlpha > 0.01, let shadowCG = backdrop.subjectShadowCG {
+                        let offX = 8.0 * (wF / 390.0) * 0.65
+                        let offY = 12.0 * (hF / 844.0) * 0.65
+                        ctx.saveGState()
+                        ctx.clip(to: fullRect)
+                        ctx.translateBy(x: wF * 0.5 + fgTx + offX, y: hF * 0.5 + fgTy + offY)
+                        if abs(fgRotRad) > 0.0001 { ctx.rotate(by: fgRotRad) }
+                        if abs(fgScale - 1.0) > 0.0001 { ctx.scaleBy(x: fgScale, y: fgScale) }
+                        let centeredRect = CGRect(x: -wF * 0.5, y: -hF * 0.5, width: wF, height: hF)
+                        UIImage(cgImage: shadowCG).draw(in: centeredRect, blendMode: .normal, alpha: shadowAlpha)
+                        ctx.restoreGState()
                     }
-                    drawCoverCropped(cgImage: cutout, in: fullRect, blurRadius: 0, ctx: ctx)
+
+                    // 4b. Sharp Foreground AI Cutout
+                    ctx.saveGState()
+                    ctx.clip(to: fullRect)
+                    ctx.translateBy(x: wF * 0.5 + fgTx, y: hF * 0.5 + fgTy)
+                    if abs(fgRotRad) > 0.0001 { ctx.rotate(by: fgRotRad) }
+                    if abs(fgScale - 1.0) > 0.0001 { ctx.scaleBy(x: fgScale, y: fgScale) }
+                    let centeredRect = CGRect(x: -wF * 0.5, y: -hF * 0.5, width: wF, height: hF)
+                    drawCoverCropped(cgImage: cutout, in: centeredRect, blurRadius: 0, ctx: ctx)
                     ctx.restoreGState()
                 }
 
                 // 5. Front-of-Subject Emoji Stickers
                 drawEmojis(input.emojis.filter { $0.inFrontOfSubject }, canvasSize: snappedSize, phaseRad: theta, liveAmp: liveFactor, ctx: ctx)
 
-                // 6. Real Glossy Transparent+Fog Aurora App Icon Watermark at TOP-CENTER (100% STATIC)
-                if input.showWatermark, let wm = input.watermarkImage {
+                // 6. Permanent Unremovable Aurora App Icon Watermark at TOP-CENTER
+                if let wm = input.watermarkImage {
                     let wmRatio = CGFloat(wm.height) / CGFloat(max(1, wm.width))
                     let wmW = min(wF * 0.22, (hF * 0.088) / max(0.1, wmRatio))
                     let wmH = wmW * wmRatio
@@ -406,7 +493,7 @@ enum DepthPosterCoreRenderer {
         }.cgImage
     }
 
-    // MARK: - Canonical 420×664 Translucent Liquid Glass Spotify-Grade Music Card
+    // MARK: - Canonical 420×664 Clean Minimalist Translucent Liquid Glass Aurora Card
 
     private static func renderFlatLiquidCardCG(
         card: DepthCardItem,
@@ -433,9 +520,9 @@ enum DepthPosterCoreRenderer {
             let base = themeBaseRGB(theme: theme, artwork: artwork)
             let glass = CGFloat(min(max(liquidIntensity, 0.0), 1.0))
 
-            // Translucent frosted cover-mist tint (low alpha so the real blurred sky refracts clearly through!)
-            let topAlpha = 0.26 + (1.0 - glass) * 0.42
-            let botAlpha = 0.40 + (1.0 - glass) * 0.36
+            // Natural airy frosted mist tint: low alpha lets real blurred photo tone shine cleanly through!
+            let topAlpha = 0.15 + (1.0 - glass) * 0.30
+            let botAlpha = 0.24 + (1.0 - glass) * 0.30
 
             ctx.saveGState()
             cardPath.addClip()
@@ -444,33 +531,33 @@ enum DepthPosterCoreRenderer {
                 colorsSpace: CGColorSpaceCreateDeviceRGB(),
                 colors: [
                     UIColor(red: base.r, green: base.g, blue: base.b, alpha: topAlpha).cgColor,
-                    UIColor(red: base.r * 0.62, green: base.g * 0.62, blue: base.b * 0.66, alpha: botAlpha).cgColor
+                    UIColor(red: base.r * 0.84, green: base.g * 0.84, blue: base.b * 0.86, alpha: botAlpha).cgColor
                 ] as CFArray,
                 locations: [0.0, 1.0]
             ) {
                 ctx.drawLinearGradient(fillGrad, start: .zero, end: CGPoint(x: W, y: H), options: [])
             }
 
-            // Soft bottom contrast scrim strictly over lower 38% so crisp white Spotify controls always pop on bright clouds!
+            // Whisper-soft lower contrast veil so white controls stay legible without turning muddy
             if let readGrad = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceRGB(),
                 colors: [
                     UIColor.clear.cgColor,
-                    UIColor.black.withAlphaComponent(0.28).cgColor
+                    UIColor.black.withAlphaComponent(0.18).cgColor
                 ] as CFArray,
                 locations: [0.0, 1.0]
             ) {
-                ctx.drawLinearGradient(readGrad, start: CGPoint(x: 0, y: H * 0.56), end: CGPoint(x: 0, y: H), options: [])
+                ctx.drawLinearGradient(readGrad, start: CGPoint(x: 0, y: H * 0.62), end: CGPoint(x: 0, y: H), options: [])
             }
 
             // Crystalline Apple Liquid Glass specular refraction sheen
             if let sheenGrad = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceRGB(),
                 colors: [
-                    UIColor.white.withAlphaComponent(0.42 * glass).cgColor,
-                    UIColor.white.withAlphaComponent(0.14 * glass).cgColor,
+                    UIColor.white.withAlphaComponent(0.36 * glass).cgColor,
+                    UIColor.white.withAlphaComponent(0.11 * glass).cgColor,
                     UIColor.clear.cgColor,
-                    UIColor.white.withAlphaComponent(0.16 * glass).cgColor
+                    UIColor.white.withAlphaComponent(0.14 * glass).cgColor
                 ] as CFArray,
                 locations: [0.0, 0.28, 0.66, 1.0]
             ) {
@@ -478,55 +565,47 @@ enum DepthPosterCoreRenderer {
             }
             ctx.restoreGState()
 
-            // Thick Apple Liquid Glass Dual-Rim Specular Bevel (inner frost + crisp luminous outer edge!)
+            // Crisp Apple Liquid Glass Dual-Rim Specular Bevel
             ctx.saveGState()
             let innerRect = rect.insetBy(dx: 3.5, dy: 3.5)
             ctx.addPath(UIBezierPath(roundedRect: innerRect, cornerRadius: cornerR - 3).cgPath)
-            ctx.setLineWidth(4.0)
-            ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.18 * glass).cgColor)
+            ctx.setLineWidth(3.6)
+            ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.16 * glass).cgColor)
             ctx.strokePath()
 
             ctx.addPath(cardPath.cgPath)
-            ctx.setLineWidth(2.8)
-            ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.64 + 0.26 * glass).cgColor)
+            ctx.setLineWidth(2.6)
+            ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.62 + 0.26 * glass).cgColor)
             ctx.strokePath()
             ctx.restoreGState()
 
-            // Header: [Real Glossy Aurora Icon + "Aurora"] ... [LOSSLESS frosted pill]
-            let topBarY: CGFloat = 33
+            // Clean Minimalist Header: [Mini Aurora Logo + "Aurora"] ... [...]
+            let topBarY: CGFloat = 34
             if let icon = cardIcon {
-                let iconRect = CGRect(x: pad, y: topBarY - 12, width: 26, height: 26)
+                let iconRect = CGRect(x: pad, y: topBarY - 12, width: 24, height: 24)
                 UIImage(cgImage: icon).draw(in: iconRect)
             }
             let brandAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 17, weight: .bold),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.95)
+                .font: UIFont.systemFont(ofSize: 16.5, weight: .semibold),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.94)
             ]
-            NSString(string: "Aurora").draw(at: CGPoint(x: pad + 32, y: topBarY - 9), withAttributes: brandAttrs)
+            NSString(string: "Aurora").draw(at: CGPoint(x: pad + 31, y: topBarY - 9.5), withAttributes: brandAttrs)
 
-            // Sleek frosted badge on right (clean modern Spotify/Apple Music detail)
-            let pillRect = CGRect(x: W - pad - 88, y: topBarY - 11, width: 88, height: 22)
-            UIColor.white.withAlphaComponent(0.16).setFill()
-            UIBezierPath(roundedRect: pillRect, cornerRadius: 11).fill()
-            let pillAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 10.5, weight: .bold),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.92),
-                .kern: 0.7
-            ]
-            let pillStr = NSString(string: "LOSSLESS")
-            let pillSz = pillStr.size(withAttributes: pillAttrs)
-            pillStr.draw(
-                at: CGPoint(x: pillRect.midX - pillSz.width * 0.5, y: pillRect.midY - pillSz.height * 0.5),
-                withAttributes: pillAttrs
-            )
+            // Clean minimalist ellipsis ("...") on top right
+            UIColor.white.withAlphaComponent(0.84).setFill()
+            let dotD: CGFloat = 4.5
+            for i in 0..<3 {
+                let dx = W - pad - 24 + CGFloat(i) * 8.5
+                ctx.fillEllipse(in: CGRect(x: dx, y: topBarY - dotD * 0.5, width: dotD, height: dotD))
+            }
 
-            // Crisp Rounded-Square Album Cover (364 × 364) with Hairline Glass Specular Ring
+            // Square Rounded Album Cover (364 × 364) with Hairline Glass Specular Ring
             let artSide = W - pad * 2
-            let artRect = CGRect(x: pad, y: 58, width: artSide, height: artSide)
-            let artPath = UIBezierPath(roundedRect: artRect, cornerRadius: 24)
+            let artRect = CGRect(x: pad, y: 60, width: artSide, height: artSide)
+            let artPath = UIBezierPath(roundedRect: artRect, cornerRadius: 22)
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: 10), blur: 20, color: UIColor.black.withAlphaComponent(0.36).cgColor)
-            UIColor.white.withAlphaComponent(0.12).setFill()
+            ctx.setShadow(offset: CGSize(width: 0, height: 10), blur: 18, color: UIColor.black.withAlphaComponent(0.28).cgColor)
+            UIColor.white.withAlphaComponent(0.10).setFill()
             artPath.fill()
             ctx.restoreGState()
 
@@ -535,26 +614,25 @@ enum DepthPosterCoreRenderer {
             if let art = artwork {
                 drawCoverCropped(cgImage: art, in: artRect, blurRadius: 0, ctx: ctx)
             } else {
-                UIColor(white: 0.22, alpha: 1.0).setFill()
+                UIColor(white: 0.24, alpha: 1.0).setFill()
                 ctx.fill(artRect)
             }
             ctx.restoreGState()
 
-            // Hairline inner glass reflection on cover edge
             ctx.saveGState()
             ctx.addPath(artPath.cgPath)
-            ctx.setLineWidth(1.4)
-            ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.28).cgColor)
+            ctx.setLineWidth(1.3)
+            ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.26).cgColor)
             ctx.strokePath()
             ctx.restoreGState()
 
-            // Spotify Track Header Row: Bold Title + Artist + Spotify Iconic Emerald Checkmark Pill
-            let metaTop: CGFloat = artRect.maxY + 18
-            let textMaxW = W - pad * 2 - 48
+            // Track Header Row: Clean Title + Artist + Minimalist Outline Heart
+            let metaTop: CGFloat = artRect.maxY + 22
+            let textMaxW = W - pad * 2 - 46
             let para = NSMutableParagraphStyle()
             para.lineBreakMode = .byTruncatingTail
 
-            let titleFont = UIFont.systemFont(ofSize: 25, weight: .bold)
+            let titleFont = UIFont.systemFont(ofSize: 24.5, weight: .bold)
             let titleAttrs: [NSAttributedString.Key: Any] = [
                 .font: titleFont,
                 .foregroundColor: UIColor.white,
@@ -567,91 +645,62 @@ enum DepthPosterCoreRenderer {
                 context: nil
             )
 
-            let artistFont = UIFont.systemFont(ofSize: 17.5, weight: .medium)
+            let artistFont = UIFont.systemFont(ofSize: 17, weight: .medium)
             let artistAttrs: [NSAttributedString.Key: Any] = [
                 .font: artistFont,
-                .foregroundColor: UIColor.white.withAlphaComponent(0.80),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.78),
                 .paragraphStyle: para
             ]
             NSString(string: card.track.artist).draw(
-                with: CGRect(x: pad, y: metaTop + 30, width: textMaxW, height: artistFont.lineHeight),
+                with: CGRect(x: pad, y: metaTop + 31, width: textMaxW, height: artistFont.lineHeight),
                 options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                 attributes: artistAttrs,
                 context: nil
             )
 
-            drawSpotifyLikedBadge(center: CGPoint(x: W - pad - 17, y: metaTop + 26), radius: 16, liked: card.liked, ctx: ctx)
+            drawMinimalHeartGlyph(center: CGPoint(x: W - pad - 16, y: metaTop + 26), size: 26, filled: card.liked, ctx: ctx)
 
-            // Spotify Precision Scrubber + Solid Pure-White Thumb + Tabular Timestamps
-            let barY = metaTop + 68
-            let barH: CGFloat = 6.0
+            // Thin Clean White Scrubber + Tabular Timestamps
+            let barY = metaTop + 74
+            let barH: CGFloat = 4.6
             let barW = W - pad * 2
             let ratio = CGFloat(min(max(card.progressRatio, 0.06), 0.94))
             let fillW = barW * ratio
 
-            UIColor.white.withAlphaComponent(0.28).setFill()
+            UIColor.white.withAlphaComponent(0.26).setFill()
             UIBezierPath(roundedRect: CGRect(x: pad, y: barY, width: barW, height: barH), cornerRadius: barH / 2).fill()
-            UIColor.white.setFill()
+            UIColor.white.withAlphaComponent(0.96).setFill()
             UIBezierPath(roundedRect: CGRect(x: pad, y: barY, width: fillW, height: barH), cornerRadius: barH / 2).fill()
-            ctx.fillEllipse(in: CGRect(x: pad + fillW - 7.5, y: barY + barH / 2 - 7.5, width: 15, height: 15))
+            ctx.fillEllipse(in: CGRect(x: pad + fillW - 5.5, y: barY + barH / 2 - 5.5, width: 11, height: 11))
 
             let totalDur = max(60.0, card.track.durationSeconds)
             let elapsed = totalDur * Double(ratio)
             let remain = max(0, totalDur - elapsed)
             let timeAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.76)
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 13.0, weight: .medium),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.74)
             ]
             NSString(string: formatMMSS(elapsed)).draw(at: CGPoint(x: pad, y: barY + 12), withAttributes: timeAttrs)
             let remStr = NSString(string: "-\(formatMMSS(remain))")
             let remW = remStr.size(withAttributes: timeAttrs).width
             remStr.draw(at: CGPoint(x: W - pad - remW, y: barY + 12), withAttributes: timeAttrs)
 
-            // Spotify Signature 5-Control Transport Row: [Shuffle]  [|◄]  [( || )]  [►|]  [Repeat]
-            let ctrlY = barY + 64
+            // Clean Minimalist Transport Row: [ << ]   [ || ]   [ >> ]
+            let ctrlY = barY + 68
             let midX = W * 0.5
 
-            // Center HERO: Solid Pure-White Circular Pause Button (Spotify signature!)
-            let playR: CGFloat = 31
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: 6), blur: 14, color: UIColor.black.withAlphaComponent(0.26).cgColor)
-            UIColor.white.setFill()
-            ctx.fillEllipse(in: CGRect(x: midX - playR, y: ctrlY - playR, width: playR * 2, height: playR * 2))
+            ctx.setShadow(offset: CGSize(width: 0, height: 3), blur: 10, color: UIColor.black.withAlphaComponent(0.20).cgColor)
+            UIColor.white.withAlphaComponent(0.96).setFill()
+
+            // Center Pause (||)
+            UIBezierPath(roundedRect: CGRect(x: midX - 13, y: ctrlY - 19, width: 9.5, height: 38), cornerRadius: 4.0).fill()
+            UIBezierPath(roundedRect: CGRect(x: midX + 3.5, y: ctrlY - 19, width: 9.5, height: 38), cornerRadius: 4.0).fill()
+
+            // Rewind (<<) & Fast-Forward (>>)
+            drawMinimalDoubleChevron(center: CGPoint(x: midX - 96, y: ctrlY), h: 15, forward: false, ctx: ctx)
+            drawMinimalDoubleChevron(center: CGPoint(x: midX + 96, y: ctrlY), h: 15, forward: true, ctx: ctx)
             ctx.restoreGState()
-
-            // Dark Pause bars cleanly punched inside white circle
-            UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 1.0).setFill()
-            UIBezierPath(roundedRect: CGRect(x: midX - 10.5, y: ctrlY - 13, width: 7.5, height: 26), cornerRadius: 2.5).fill()
-            UIBezierPath(roundedRect: CGRect(x: midX + 3.0, y: ctrlY - 13, width: 7.5, height: 26), cornerRadius: 2.5).fill()
-
-            // Crisp Previous (|◄) & Next (►|) Spotify Skip Icons
-            UIColor.white.setFill()
-            drawSpotifySkip(center: CGPoint(x: midX - 78, y: ctrlY), h: 15, forward: false, ctx: ctx)
-            drawSpotifySkip(center: CGPoint(x: midX + 78, y: ctrlY), h: 15, forward: true, ctx: ctx)
-
-            // Subtle Shuffle (left, with emerald active dot!) & Repeat (right)
-            drawShuffleGlyph(center: CGPoint(x: pad + 16, y: ctrlY), size: 12, ctx: ctx)
-            UIColor(red: 0.118, green: 0.843, blue: 0.376, alpha: 1.0).setFill()
-            ctx.fillEllipse(in: CGRect(x: pad + 13.5, y: ctrlY + 17, width: 5, height: 5))
-
-            drawRepeatGlyph(center: CGPoint(x: W - pad - 16, y: ctrlY), size: 12, ctx: ctx)
-
-            // Clean Spotify Bottom Device Strip ("Aurora Audio" + subtle queue icon)
-            let footY = ctrlY + 42
-            let footAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 12.5, weight: .semibold),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.72)
-            ]
-            UIColor(red: 0.118, green: 0.843, blue: 0.376, alpha: 0.95).setFill()
-            ctx.fillEllipse(in: CGRect(x: pad, y: footY + 3.5, width: 7, height: 7))
-            NSString(string: "Aurora Spatial Audio").draw(at: CGPoint(x: pad + 13, y: footY), withAttributes: footAttrs)
-
-            // Tiny 3-bar queue icon on bottom right
-            UIColor.white.withAlphaComponent(0.68).setFill()
-            for row in 0..<3 {
-                let lw: CGFloat = row == 2 ? 12 : 18
-                UIBezierPath(roundedRect: CGRect(x: W - pad - 18, y: footY + 2 + CGFloat(row) * 5.2, width: lw, height: 2.2), cornerRadius: 1.1).fill()
-            }
         }
 
         return cardImg.cgImage
@@ -671,6 +720,7 @@ enum DepthPosterCoreRenderer {
         altitude: Double = 0.0,
         liquidIntensity: Double,
         glintIntensity: Double,
+        glintSlide: Double = 0.0,
         ctx: CGContext
     ) {
         let hw = Double(size.width) * 0.5
@@ -762,9 +812,9 @@ enum DepthPosterCoreRenderer {
         // Step B: Composite the translucent frosted Spotify Liquid Glass UI card right over the refracted blur!
         UIImage(cgImage: warpedCard.image).draw(in: warpedCard.dstRect)
 
-        // Step C: Photographic Anamorphic Optical Lens Flare on the projected top-left curved glass corner!
+        // Step C: Photographic Anamorphic Optical Lens Flare softly gliding along top-left glass corner!
         if glintIntensity > 0.04 {
-            let flareCorner = project(-hw * 0.87, -hh * 0.90)
+            let flareCorner = project(-hw * (0.87 - glintSlide), -hh * (0.90 - abs(glintSlide) * 0.25))
             drawOpticalLensFlare(
                 center: flareCorner,
                 radius: size.width * 0.40 * CGFloat(0.65 + 0.35 * glintIntensity),
@@ -911,84 +961,60 @@ enum DepthPosterCoreRenderer {
         ctx.restoreGState()
     }
 
-    // MARK: - Spotify Vector Icon Helpers
+    // MARK: - Minimalist Aurora Card Vector Icon Helpers
 
-    private static func drawSpotifyLikedBadge(center: CGPoint, radius r: CGFloat, liked: Bool, ctx: CGContext) {
-        let rect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
+    private static func drawMinimalHeartGlyph(center: CGPoint, size s: CGFloat, filled: Bool, ctx: CGContext) {
+        let half = s * 0.5
+        let path = UIBezierPath()
+        let topY = center.y - half * 0.26
+        path.move(to: CGPoint(x: center.x, y: center.y + half * 0.78))
+        path.addCurve(
+            to: CGPoint(x: center.x - half, y: topY),
+            controlPoint1: CGPoint(x: center.x - half * 0.62, y: center.y + half * 0.34),
+            controlPoint2: CGPoint(x: center.x - half, y: center.y + half * 0.10)
+        )
+        path.addCurve(
+            to: CGPoint(x: center.x, y: center.y - half * 0.36),
+            controlPoint1: CGPoint(x: center.x - half, y: center.y - half * 0.82),
+            controlPoint2: CGPoint(x: center.x - half * 0.14, y: center.y - half * 0.86)
+        )
+        path.addCurve(
+            to: CGPoint(x: center.x + half, y: topY),
+            controlPoint1: CGPoint(x: center.x + half * 0.14, y: center.y - half * 0.86),
+            controlPoint2: CGPoint(x: center.x + half, y: center.y - half * 0.82)
+        )
+        path.addCurve(
+            to: CGPoint(x: center.x, y: center.y + half * 0.78),
+            controlPoint1: CGPoint(x: center.x + half, y: center.y + half * 0.10),
+            controlPoint2: CGPoint(x: center.x + half * 0.62, y: center.y + half * 0.34)
+        )
+        path.close()
+
         ctx.saveGState()
-        if liked {
-            // Iconic Spotify Emerald Green Circle + Crisp Checkmark
-            UIColor(red: 0.118, green: 0.843, blue: 0.376, alpha: 1.0).setFill()
-            ctx.fillEllipse(in: rect)
-
-            let check = UIBezierPath()
-            check.move(to: CGPoint(x: center.x - r * 0.42, y: center.y + r * 0.04))
-            check.addLine(to: CGPoint(x: center.x - r * 0.10, y: center.y + r * 0.36))
-            check.addLine(to: CGPoint(x: center.x + r * 0.46, y: center.y - r * 0.32))
-            check.lineWidth = 3.2
-            check.lineCapStyle = .round
-            check.lineJoinStyle = .round
-            UIColor(red: 0.06, green: 0.08, blue: 0.09, alpha: 1.0).setStroke()
-            check.stroke()
+        if filled {
+            UIColor.white.withAlphaComponent(0.92).setFill()
+            path.fill()
         } else {
-            // Crisp Spotify Translucent Add (+) Circle
             UIColor.white.withAlphaComponent(0.84).setStroke()
-            let ring = UIBezierPath(ovalIn: rect.insetBy(dx: 1.4, dy: 1.4))
-            ring.lineWidth = 2.4
-            ring.stroke()
-
-            let plus = UIBezierPath()
-            plus.move(to: CGPoint(x: center.x - r * 0.42, y: center.y))
-            plus.addLine(to: CGPoint(x: center.x + r * 0.42, y: center.y))
-            plus.move(to: CGPoint(x: center.x, y: center.y - r * 0.42))
-            plus.addLine(to: CGPoint(x: center.x, y: center.y + r * 0.42))
-            plus.lineWidth = 2.4
-            plus.lineCapStyle = .round
-            plus.stroke()
+            path.lineWidth = 2.4
+            path.lineJoinStyle = .round
+            path.stroke()
         }
         ctx.restoreGState()
     }
 
-    private static func drawSpotifySkip(center: CGPoint, h: CGFloat, forward: Bool, ctx: CGContext) {
+    private static func drawMinimalDoubleChevron(center: CGPoint, h: CGFloat, forward: Bool, ctx: CGContext) {
         let dir: CGFloat = forward ? 1 : -1
-        let tri = UIBezierPath()
-        tri.move(to: CGPoint(x: center.x + h * 0.56 * dir, y: center.y))
-        tri.addLine(to: CGPoint(x: center.x - h * 0.72 * dir, y: center.y - h * 0.80))
-        tri.addLine(to: CGPoint(x: center.x - h * 0.72 * dir, y: center.y + h * 0.80))
-        tri.close()
-        tri.fill()
-
-        let barX = forward ? (center.x + h * 0.56) : (center.x - h * 0.56 - 4.2)
-        UIBezierPath(roundedRect: CGRect(x: barX, y: center.y - h * 0.76, width: 4.2, height: h * 1.52), cornerRadius: 2.0).fill()
-    }
-
-    private static func drawShuffleGlyph(center: CGPoint, size s: CGFloat, ctx: CGContext) {
-        ctx.saveGState()
-        UIColor(red: 0.118, green: 0.843, blue: 0.376, alpha: 0.96).setStroke()
-        let p = UIBezierPath()
-        p.lineWidth = 2.6
-        p.lineCapStyle = .round
-        p.lineJoinStyle = .round
-        p.move(to: CGPoint(x: center.x - s, y: center.y - s * 0.55))
-        p.addCurve(to: CGPoint(x: center.x + s, y: center.y + s * 0.55),
-                   controlPoint1: CGPoint(x: center.x - s * 0.1, y: center.y - s * 0.55),
-                   controlPoint2: CGPoint(x: center.x + s * 0.1, y: center.y + s * 0.55))
-        p.move(to: CGPoint(x: center.x - s, y: center.y + s * 0.55))
-        p.addCurve(to: CGPoint(x: center.x + s, y: center.y - s * 0.55),
-                   controlPoint1: CGPoint(x: center.x - s * 0.1, y: center.y + s * 0.55),
-                   controlPoint2: CGPoint(x: center.x + s * 0.1, y: center.y - s * 0.55))
-        p.stroke()
-        ctx.restoreGState()
-    }
-
-    private static func drawRepeatGlyph(center: CGPoint, size s: CGFloat, ctx: CGContext) {
-        ctx.saveGState()
-        UIColor.white.withAlphaComponent(0.76).setStroke()
-        let rect = CGRect(x: center.x - s, y: center.y - s * 0.62, width: s * 2, height: s * 1.24)
-        let p = UIBezierPath(roundedRect: rect, cornerRadius: s * 0.52)
-        p.lineWidth = 2.4
-        p.stroke()
-        ctx.restoreGState()
+        let offset = h * 0.56 * dir
+        for step in [-0.5, 0.5] as [CGFloat] {
+            let cx = center.x + offset * step
+            let tri = UIBezierPath()
+            tri.move(to: CGPoint(x: cx + h * 0.58 * dir, y: center.y))
+            tri.addLine(to: CGPoint(x: cx - h * 0.58 * dir, y: center.y - h * 0.74))
+            tri.addLine(to: CGPoint(x: cx - h * 0.58 * dir, y: center.y + h * 0.74))
+            tri.close()
+            tri.fill()
+        }
     }
 
     // MARK: - General Helpers

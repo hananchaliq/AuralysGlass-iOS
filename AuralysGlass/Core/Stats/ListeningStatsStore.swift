@@ -6,6 +6,38 @@ struct PersistedStatsBlob: Codable, Sendable {
     var trackStats: [String: TrackPlayStat]
     var activeDayKeys: [String] // "yyyy-MM-dd"
     var localPlaylists: [LocalPlaylist]
+    var deletedPlaylistIds: [String]
+    var removedPlaylistTracks: [String: [String]]
+
+    init(
+        history: [PlayHistoryEntry],
+        trackStats: [String: TrackPlayStat],
+        activeDayKeys: [String],
+        localPlaylists: [LocalPlaylist],
+        deletedPlaylistIds: [String] = [],
+        removedPlaylistTracks: [String: [String]] = [:]
+    ) {
+        self.history = history
+        self.trackStats = trackStats
+        self.activeDayKeys = activeDayKeys
+        self.localPlaylists = localPlaylists
+        self.deletedPlaylistIds = deletedPlaylistIds
+        self.removedPlaylistTracks = removedPlaylistTracks
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case history, trackStats, activeDayKeys, localPlaylists, deletedPlaylistIds, removedPlaylistTracks
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.history = try c.decodeIfPresent([PlayHistoryEntry].self, forKey: .history) ?? []
+        self.trackStats = try c.decodeIfPresent([String: TrackPlayStat].self, forKey: .trackStats) ?? [:]
+        self.activeDayKeys = try c.decodeIfPresent([String].self, forKey: .activeDayKeys) ?? []
+        self.localPlaylists = try c.decodeIfPresent([LocalPlaylist].self, forKey: .localPlaylists) ?? []
+        self.deletedPlaylistIds = try c.decodeIfPresent([String].self, forKey: .deletedPlaylistIds) ?? []
+        self.removedPlaylistTracks = try c.decodeIfPresent([String: [String]].self, forKey: .removedPlaylistTracks) ?? [:]
+    }
 }
 
 actor ListeningStatsStorageActor {
@@ -79,23 +111,100 @@ actor ListeningStatsStorageActor {
     }
 
     func addLocalPlaylist(_ playlist: LocalPlaylist) -> PersistedStatsBlob {
-        blob.localPlaylists.insert(playlist, at: 0)
+        // Clear deletion tombstone if a playlist with this ID is explicitly re-created
+        blob.deletedPlaylistIds.removeAll { $0 == playlist.id }
+        blob.localPlaylists.removeAll { $0.id == playlist.id }
+        var stamped = playlist
+        if stamped.updatedAt == nil {
+            stamped.updatedAt = Date()
+        }
+        blob.localPlaylists.insert(stamped, at: 0)
+        persist()
+        return blob
+    }
+
+    func renamePlaylist(id: String, newTitle: String) -> PersistedStatsBlob {
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = blob.localPlaylists.firstIndex(where: { $0.id == id }) else {
+            return blob
+        }
+        blob.localPlaylists[idx].title = trimmed
+        blob.localPlaylists[idx].updatedAt = Date()
         persist()
         return blob
     }
 
     func addTrack(_ track: Track, toPlaylistID id: String) -> PersistedStatsBlob {
-        if let idx = blob.localPlaylists.firstIndex(where: { $0.id == id }) {
-            if !blob.localPlaylists[idx].tracks.contains(where: { $0.id == track.id }) {
-                blob.localPlaylists[idx].tracks.append(track)
-                persist()
+        guard let idx = blob.localPlaylists.firstIndex(where: { $0.id == id }) else {
+            return blob
+        }
+        // Clear any prior removal tombstone when user explicitly re-adds this track
+        if var removed = blob.removedPlaylistTracks[id] {
+            removed.removeAll { $0 == track.id }
+            if removed.isEmpty {
+                blob.removedPlaylistTracks.removeValue(forKey: id)
+            } else {
+                blob.removedPlaylistTracks[id] = removed
             }
+        }
+        if !blob.localPlaylists[idx].tracks.contains(where: { $0.id == track.id }) {
+            blob.localPlaylists[idx].tracks.append(track)
+            blob.localPlaylists[idx].updatedAt = Date()
+            persist()
         }
         return blob
     }
 
+    func removeTrack(trackID: String, fromPlaylistID id: String) -> PersistedStatsBlob {
+        guard let idx = blob.localPlaylists.firstIndex(where: { $0.id == id }) else {
+            return blob
+        }
+        let beforeCount = blob.localPlaylists[idx].tracks.count
+        blob.localPlaylists[idx].tracks.removeAll { $0.id == trackID }
+        guard blob.localPlaylists[idx].tracks.count != beforeCount else { return blob }
+
+        blob.localPlaylists[idx].updatedAt = Date()
+        var removed = blob.removedPlaylistTracks[id] ?? []
+        if !removed.contains(trackID) {
+            removed.append(trackID)
+            blob.removedPlaylistTracks[id] = Array(removed.suffix(200))
+        }
+        persist()
+        return blob
+    }
+
+    func moveTracks(inPlaylistID id: String, fromOffsets source: IndexSet, toOffset destination: Int) -> PersistedStatsBlob {
+        guard let idx = blob.localPlaylists.firstIndex(where: { $0.id == id }) else {
+            return blob
+        }
+        Self.moveElements(&blob.localPlaylists[idx].tracks, fromOffsets: source, toOffset: destination)
+        blob.localPlaylists[idx].updatedAt = Date()
+        persist()
+        return blob
+    }
+
+    private static func moveElements<T>(_ array: inout [T], fromOffsets source: IndexSet, toOffset destination: Int) {
+        let validIndices = source.filter { array.indices.contains($0) }.sorted()
+        guard !validIndices.isEmpty else { return }
+        let moving = validIndices.map { array[$0] }
+        let removedBeforeDest = validIndices.filter { $0 < destination }.count
+        for index in validIndices.reversed() {
+            array.remove(at: index)
+        }
+        let insertAt = max(0, min(destination - removedBeforeDest, array.count))
+        array.insert(contentsOf: moving, at: insertAt)
+    }
+
     func deleteLocalPlaylist(id: String) -> PersistedStatsBlob {
         blob.localPlaylists.removeAll { $0.id == id }
+        if !blob.deletedPlaylistIds.contains(id) {
+            blob.deletedPlaylistIds.append(id)
+            if blob.deletedPlaylistIds.count > 120 {
+                blob.deletedPlaylistIds = Array(blob.deletedPlaylistIds.suffix(120))
+            }
+        }
+        blob.removedPlaylistTracks.removeValue(forKey: id)
         persist()
         return blob
     }
@@ -106,7 +215,7 @@ actor ListeningStatsStorageActor {
         return blob
     }
 
-    func mergeCloudPayload(_ remote: AuroraCloudSync.PayloadV1) -> PersistedStatsBlob {
+    func mergeCloudPayload(_ remote: AuroraCloudSync.PayloadV2) -> PersistedStatsBlob {
         blob = AuroraCloudSync.merge(local: blob, remote: remote)
         persist()
         return blob
@@ -146,6 +255,7 @@ final class ListeningStatsManager {
 
     private let storage = ListeningStatsStorageActor()
     private var vaultPlaylistId: String?
+    private var needsFollowUpSync = false
     var onLocalStatsMutated: (() -> Void)?
 
     var topTracks: [TrackPlayStat] {
@@ -214,41 +324,50 @@ final class ListeningStatsManager {
     }
 
     func syncWithCloudVault(session: YTMusicSession?) async {
-        guard let session, session.isValid, !isSyncingCloudVault else { return }
+        guard let session, session.isValid else { return }
+        if isSyncingCloudVault {
+            needsFollowUpSync = true
+            return
+        }
         isSyncingCloudVault = true
         defer { isSyncingCloudVault = false }
 
-        let pulled = await YTMusicClient.shared.readAuroraSyncVault(session: session)
-        if let pid = pulled.playlistId {
-            vaultPlaylistId = pid
-        }
+        repeat {
+            needsFollowUpSync = false
 
-        var workingBlob = await storage.snapshot()
-        if let raw = pulled.rawBlob, let remote = AuroraCloudSync.decode(from: raw) {
-            workingBlob = await storage.mergeCloudPayload(remote)
-            apply(workingBlob)
-        }
-
-        let payload = AuroraCloudSync.buildPayload(from: workingBlob)
-        guard let encoded = AuroraCloudSync.encode(payload) else { return }
-        let pushed = await YTMusicClient.shared.writeAuroraSyncVault(
-            encodedBlob: encoded,
-            knownPlaylistId: vaultPlaylistId,
-            session: session
-        )
-        if pushed.ok {
-            if let pid = pushed.playlistId {
+            let pulled = await YTMusicClient.shared.readAuroraSyncVault(session: session)
+            if let pid = pulled.playlistId {
                 vaultPlaylistId = pid
             }
-            lastCloudSyncDate = Date()
-        } else {
-            vaultPlaylistId = pushed.playlistId
-        }
+
+            var workingBlob = await storage.snapshot()
+            if let raw = pulled.rawBlob, let remote = AuroraCloudSync.decode(from: raw) {
+                workingBlob = await storage.mergeCloudPayload(remote)
+                apply(workingBlob)
+            }
+
+            let payload = AuroraCloudSync.buildPayload(from: workingBlob)
+            guard let encoded = AuroraCloudSync.encode(payload) else { continue }
+            let pushed = await YTMusicClient.shared.writeAuroraSyncVault(
+                encodedBlob: encoded,
+                knownPlaylistId: vaultPlaylistId,
+                session: session
+            )
+            if pushed.ok {
+                if let pid = pushed.playlistId {
+                    vaultPlaylistId = pid
+                }
+                lastCloudSyncDate = Date()
+            } else {
+                vaultPlaylistId = pushed.playlistId
+            }
+        } while needsFollowUpSync
     }
 
     func clearCloudSyncSessionState() {
         vaultPlaylistId = nil
         lastCloudSyncDate = nil
+        needsFollowUpSync = false
     }
 
     func createPlaylist(
@@ -264,13 +383,15 @@ final class ListeningStatsManager {
             remoteId = try? await YTMusicClient.shared.createPlaylist(title: finalTitle, session: session)
         }
 
+        let now = Date()
         let created = LocalPlaylist(
             id: remoteId ?? UUID().uuidString,
             title: finalTitle,
             tracks: [],
             isSyncedWithYTMusic: remoteId != nil,
             remotePlaylistId: remoteId,
-            createdAt: Date()
+            createdAt: now,
+            updatedAt: now
         )
         let blob = await storage.addLocalPlaylist(created)
         apply(blob)
@@ -286,18 +407,36 @@ final class ListeningStatsManager {
     ) async -> LocalPlaylist {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalTitle = trimmed.isEmpty ? "Spotify Import" : trimmed
+        let now = Date()
         let created = LocalPlaylist(
             id: remotePlaylistId ?? UUID().uuidString,
             title: finalTitle,
             tracks: tracks,
             isSyncedWithYTMusic: remotePlaylistId != nil,
             remotePlaylistId: remotePlaylistId,
-            createdAt: Date()
+            createdAt: now,
+            updatedAt: now
         )
         let blob = await storage.addLocalPlaylist(created)
         apply(blob)
         onLocalStatsMutated?()
         return created
+    }
+
+    func renamePlaylist(id: String, newTitle: String, session: YTMusicSession?) async {
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let remoteId = localPlaylists.first(where: { $0.id == id })?.remotePlaylistId
+        let blob = await storage.renamePlaylist(id: id, newTitle: trimmed)
+        apply(blob)
+        onLocalStatsMutated?()
+        if let remoteId, let session, session.isValid {
+            try? await YTMusicClient.shared.renamePlaylist(
+                playlistId: remoteId,
+                title: trimmed,
+                session: session
+            )
+        }
     }
 
     func addTrack(_ track: Track, to playlist: LocalPlaylist, session: YTMusicSession?) async {
@@ -311,6 +450,18 @@ final class ListeningStatsManager {
                 session: session
             )
         }
+    }
+
+    func removeTrack(_ trackID: String, from playlist: LocalPlaylist) async {
+        let blob = await storage.removeTrack(trackID: trackID, fromPlaylistID: playlist.id)
+        apply(blob)
+        onLocalStatsMutated?()
+    }
+
+    func moveTracks(in playlistID: String, fromOffsets source: IndexSet, toOffset destination: Int) async {
+        let blob = await storage.moveTracks(inPlaylistID: playlistID, fromOffsets: source, toOffset: destination)
+        apply(blob)
+        onLocalStatsMutated?()
     }
 
     func deleteLocalPlaylist(id: String) async {
@@ -378,17 +529,9 @@ final class ListeningStatsManager {
     }
 
     nonisolated static func computeStreak(activeDays: Set<String>, today: Date = Date()) -> (days: Int, listenedToday: Bool) {
-        let cal = Calendar(identifier: .gregorian)
         let todayKey = dayKey(for: today)
         let didListenToday = activeDays.contains(todayKey)
-
-        var cursor = didListenToday ? today : (cal.date(byAdding: .day, value: -1, to: today) ?? today)
-        var count = 0
-        while activeDays.contains(dayKey(for: cursor)) {
-            count += 1
-            guard let prev = cal.date(byAdding: .day, value: -1, to: cursor) else { break }
-            cursor = prev
-        }
+        let count = AuroraCloudSync.computeStreakFromDayKeys(activeDays, todayKey: todayKey)
         return (count, didListenToday)
     }
 }

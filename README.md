@@ -1,22 +1,24 @@
-# Aurora Music for iOS `v1.4.0` (YouTube Music • Ad-Free • Liquid Glass)
+# Aurora Music for iOS `v1.5.0` (YouTube Music + Spotify Catalog • Ad-Free • Liquid Glass)
 
-Aplikasi musik **100% Native iOS (Swift 5.9 + SwiftUI + Metal)** tanpa dependensi pihak ketiga, dengan katalog & sinkronisasi akun langsung dari **YouTube Music**, pemutaran **bebas iklan (ad-free)**, **Live Audio DSP (5-Band EQ, 8D Spatial, Reverb, Lo-Fi, Underwater)**, **lirik karaoke real-time**, **mode offline**, dan antarmuka **Real-Time Metal Liquid Glass Dock**.
+Aplikasi musik **100% Native iOS (Swift 5.9 + SwiftUI + Metal)** tanpa dependensi pihak ketiga, dengan katalog ganda **YouTube Music + Spotify**, pemutaran **bebas iklan (ad-free)**, **AURORA_SYNC_V2 lintas 3 OS**, **Listen Together Zero-Gap (Internet + LAN WebSocket)**, **Live Audio DSP**, **lirik multi-sumber**, **Live Photo 3D v2**, dan **WA iOS Liquid Glass Dock**.
 
 ---
 
-## 🆕 Apa yang Baru di v1.4.0 (Core Polish & Stability)
+## 🆕 Apa yang Baru di v1.5.0
 
-- **Live Streaming Audio DSP & Soft-Knee Safety Limiter**:
-  - Ketika EQ 5-Band, 8D Spatial, Reverb, Lo-Fi, atau Underwater diaktifkan, `StreamExtractor` otomatis memprioritaskan stream langsung `audio/mp4` (`itag 140`/`139`) di atas HLS dan melakukan transisi mulus (debounced, menjaga posisi detik & status play/pause) agar `MTAudioProcessingTap` benar-benar memproses audio streaming secara real-time.
-  - Dilengkapi $C^1$-smooth soft-knee limiter (`tanhf`) di ujung rantai DSP agar kombinasi Bass +12 dB + Reverb + 8D tetap hangat dan bebas digital clipping.
-- **Optimasi CPU Metal Liquid Glass Dock**:
-  - Smart dirty-flag foreground signature, refresh otomatis hanya saat animasi aktif (~12Hz) dan 0Hz saat idle, throttling backdrop adaptif (~28Hz saat scroll/drag, ~6Hz saat diam), serta tracking generasi triple-buffer untuk memangkas beban CPU & baterai secara drastis tanpa mengorbankan 120Hz ProMotion loupe.
-- **Akurasi Statistik, Antrean, Offline fMP4 & Cloud Sync**:
-  - Statistik & riwayat putar kini hanya dicatat setelah ambang dengar nyata ($\ge$ 15 detik, atau $\ge$ 40% untuk lagu < 38 detik) dengan durasi dengar aktual dan ID `UUID` unik.
-  - Identitas komposit baris di `QueueSheetView` + pelacakan indeks presisi untuk lagu duplikat di antrean.
-  - `MP4DurationNormalizer` kini memindai top-level MP4 boxes secara sekuensial lewat `FileHandle` (hingga 512 KB `moov`), mendukung file dengan `moov` di luar jendela 64 KB.
-  - `AuroraCloudSync` (`AURORA_SYNC_V1:`) menyimpan `remotePlaylistId` (`rpid`) opsional yang 100% backward-compatible untuk mempertahankan sinkronisasi playlist 2 arah YouTube Music lintas perangkat.
-  - Cache memori terbatasi (LRU maks. 120 entri) di `LyricsService`, `LyricsTranslationService`, dan `ArtworkColorExtractor`, serta pemuatan artwork ter-cache di Poster Studio.
+- **`AURORA_SYNC_V2:` True Cross-OS Streak, Play History & Playlist Sync**:
+  - Kompresi **Raw Deflate (RFC 1951)** + Base64 menyimpan 3–5× lebih banyak data (streak harian, hingga 60 riwayat putar di vault, 24 playlist kustom, dan tombstone penghapusan) sambil tetap mendukung decoding legacy `AURORA_SYNC_V1:`.
+  - Formula streak identik 100% lintas **iOS, Android & Windows** (`0` saat putus/kosong, sinkron otomatis debounced ~4 detik pada startup, pemutaran lagu, dan perubahan playlist).
+- **Custom Playlist Builder & Batch Download Offline Tanpa Batas**:
+  - Tombol **"+ Buat Playlist"** langsung di Pustaka dengan **kolase sampul 4 album otomatis**, ubah nama, tambah lagu cepat, hapus lagu, atur urutan (`onMove`), hapus playlist, dan sheet **"Tambah ke Playlist"** dari lagu mana saja & Full Player.
+  - Unduh seluruh playlist offline tanpa batas 25 lagu dengan indikator progres & tombol **Batal**.
+- **Katalog Ganda Spotify + YouTube Music (`Semua` | `YT Music` | `Spotify`)**:
+  - Cari langsung di katalog publik Spotify (tanpa API key, dengan fallback katalog publik aman saat terkena rate-limit) dan putar 1 ketuk bebas iklan lewat YouTube Music dengan cache `spotifyId -> ytVideoId`.
+- **Cross-OS Listen Together Zero-Gap (Android ↔ iOS ↔ Windows)**:
+  - **Mode Internet (`aurora.naan.my.id/api/listen`)**: buat ruang `AUR-XXXX` + tautan `aurora.naan.my.id/listen/AUR-XXXX` + deep link `aurora-sync://listen?room=AUR-XXXX`, kompensasi NTP clock offset, serta micro speed-nudge (`0.985x–1.015x`) tanpa jeda.
+  - **Mode LAN WebSocket (`ws://<ip>:41729`)**: terhubung langsung ke host LAN Windows/Android lewat `URLSessionWebSocketTask`.
+- **Bonus Polish v1.5.0**:
+  - **In-App Update Banner Otomatis** (cek rilis 24 jam sekali ke `aurora.naan.my.id/api/releases`), **Swipe Gesture Cepat** di semua daftar lagu (geser kanan → Putar Berikutnya; geser kiri → Suka / Playlist), **Auto-Limit Cache Storage LRU** (`50 MB / 100 MB / 200 MB / Tanpa Batas`), **Live Photo 3D v2**, **Multi-Source Lyrics**, dan **Animated Streak & Greeting**.
 
 ---
 

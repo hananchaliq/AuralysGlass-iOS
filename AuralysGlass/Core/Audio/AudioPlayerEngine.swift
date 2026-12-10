@@ -20,6 +20,9 @@ final class AudioPlayerEngine {
     private(set) var activeStreamBadge: String = "AAC"
     private(set) var isPlayingOffline = false
     private(set) var sponsorBlockNotice: String?
+    /// Real-time smoothed RMS beat energy (`0.0...1.0`) fed from `AudioEQTapProcessor`.
+    private(set) var audioEnergyLevel: Double = 0.0
+    private(set) var bassEnergyLevel: Double = 0.0
 
     // MARK: - Lyrics, Like & Full YT Music Account Sync State
     private(set) var currentLyrics: TrackLyrics?
@@ -56,6 +59,11 @@ final class AudioPlayerEngine {
             UserDefaults.standard.set(playbackRate, forKey: "aurora_playback_rate")
             applyRateAndPitch()
         }
+    }
+    /// Transient micro-nudge multiplier (`0.985...1.015`) used solely by Listen Together zero-gap drift correction.
+    private(set) var syncRateMultiplier: Float = 1.0
+    private var effectivePlaybackRate: Float {
+        max(0.5, min(2.0, playbackRate * syncRateMultiplier))
     }
     /// When true, changing speed also shifts pitch (authentic Slowed / Sped Up sound via `.varispeed`)!
     var pitchShiftWithSpeed: Bool = false {
@@ -114,9 +122,6 @@ final class AudioPlayerEngine {
     var isDSPActive: Bool {
         AudioEQTapProcessor.shared.isDSPActive
     }
-    var dynamicIslandLyricsEnabled: Bool = false {
-        didSet { UserDefaults.standard.set(dynamicIslandLyricsEnabled, forKey: "aurora_dynamic_island") }
-    }
     var preferredQuality: AudioQuality = .high {
         didSet {
             UserDefaults.standard.set(preferredQuality.rawValue, forKey: "aurora_audio_quality")
@@ -124,21 +129,6 @@ final class AudioPlayerEngine {
         }
     }
     var isPlayerExpanded = false
-
-    /// Real-time active karaoke lyric line for Auvalys-style Dynamic Island floating capsule
-    var activeLyricLineText: String? {
-        guard let lyrics = currentLyrics, lyrics.isSynced, !lyrics.lines.isEmpty else { return nil }
-        let now = currentTime + 0.15 + lyricsTimingOffsetSeconds
-        var matched: String?
-        for line in lyrics.lines {
-            if let t = line.timeSeconds, t <= now {
-                matched = line.text
-            } else {
-                break
-            }
-        }
-        return matched
-    }
 
     /// Combined YouTube Music account history (`FEmusic_history` + "Dengarkan lagi / Listen again" + Liked + Top local)
     var combinedYTMusicHistory: [Track] {
@@ -264,9 +254,6 @@ final class AudioPlayerEngine {
             reverbWet: self.reverbWet,
             toneFilterMode: self.toneFilterMode
         )
-        if defaults.object(forKey: "aurora_dynamic_island") != nil {
-            self.dynamicIslandLyricsEnabled = defaults.bool(forKey: "aurora_dynamic_island")
-        }
         if defaults.object(forKey: "aurora_shuffle_mode") != nil,
            let savedShuffle = ShuffleMode(rawValue: defaults.integer(forKey: "aurora_shuffle_mode")) {
             self.shuffleMode = savedShuffle
@@ -292,7 +279,7 @@ final class AudioPlayerEngine {
             guard let self, self.autoSyncAccount, self.authManager?.session?.isValid == true else { return }
             self.cloudSyncDebounceTask?.cancel()
             self.cloudSyncDebounceTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
                 guard !Task.isCancelled, let self, self.autoSyncAccount else { return }
                 await self.statsManager?.syncWithCloudVault(session: self.authManager?.session)
             }
@@ -420,7 +407,8 @@ final class AudioPlayerEngine {
         track: Track,
         inQueue newQueue: [Track]? = nil,
         fromPlaylist: Bool = false,
-        source: QueueSource? = nil
+        source: QueueSource? = nil,
+        startPaused: Bool = false
     ) {
         invalidatePrewarmedNext()
 
@@ -433,7 +421,7 @@ final class AudioPlayerEngine {
             originalPlaylistOrder = []
             queue = [track]
             currentIndex = 0
-            startLoadingTrack(track, forceRefresh: false)
+            startLoadingTrack(track, forceRefresh: false, startPaused: startPaused)
             return
         }
 
@@ -477,7 +465,7 @@ final class AudioPlayerEngine {
             currentIndex = 0
         }
 
-        startLoadingTrack(track, forceRefresh: false)
+        startLoadingTrack(track, forceRefresh: false, startPaused: startPaused)
     }
 
     /// Jumps directly to an existing item in `queue` (used by QueueSheetView) without resetting playlist or Smart Shuffle state!
@@ -537,6 +525,7 @@ final class AudioPlayerEngine {
         if isUsingWebKitFallback {
             if isPlaying {
                 userRequestedPause = true
+                syncRateMultiplier = 1.0
                 lastPlaybackTickDate = nil
                 flushTrackedListeningSeconds(resetForNewPlay: false)
                 webKitFallback.pause()
@@ -553,6 +542,7 @@ final class AudioPlayerEngine {
 
         if isPlaying {
             userRequestedPause = true
+            syncRateMultiplier = 1.0
             lastPlaybackTickDate = nil
             flushTrackedListeningSeconds(resetForNewPlay: false)
             player.pause()
@@ -562,10 +552,34 @@ final class AudioPlayerEngine {
             pendingStartPaused = false
             configureAudioSession()
             applyRateAndPitch()
-            player.playImmediately(atRate: playbackRate)
+            player.playImmediately(atRate: effectivePlaybackRate)
             isPlaying = true
         }
         updateNowPlayingPlaybackInfo()
+    }
+
+    /// Deterministically sets playing or paused state (used by Listen Together sync without accidental inversion).
+    func setPlayingState(_ shouldPlay: Bool) {
+        guard currentTrack != nil else { return }
+        if isPlaying != shouldPlay {
+            togglePlayPause()
+        }
+    }
+
+    /// Applies a subtle micro playback-rate nudge (`0.985x...1.015x`) for zero-gap Listen Together alignment
+    /// without altering or persisting the user's `playbackRate`.
+    func setSyncRateMultiplier(_ multiplier: Float) {
+        let clamped = max(0.985, min(1.015, multiplier))
+        guard abs(syncRateMultiplier - clamped) > 0.0005 else { return }
+        syncRateMultiplier = clamped
+        applyRateAndPitch()
+    }
+
+    /// Restores playback rate cleanly back to the user's configured `playbackRate`.
+    func resetSyncRateMultiplier() {
+        guard abs(syncRateMultiplier - 1.0) > 0.0005 else { return }
+        syncRateMultiplier = 1.0
+        applyRateAndPitch()
     }
 
     func seek(to seconds: Double, forceResume: Bool = false) {
@@ -650,7 +664,7 @@ final class AudioPlayerEngine {
                     // Use `player.rate = playbackRate` (NOT playImmediately!) so AVPlayer honors
                     // `automaticallyWaitsToMinimizeStalling = true`, buffers the new HLS/MP4 segment,
                     // and resumes playback smoothly without ever stalling!
-                    self.player.rate = self.playbackRate
+                    self.player.rate = self.effectivePlaybackRate
                     self.isPlaying = true
                     self.isBuffering = (self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
 
@@ -663,7 +677,7 @@ final class AudioPlayerEngine {
                               !self.isUsingWebKitFallback else { return }
                         if self.player.timeControlStatus == .paused || self.player.rate == 0 {
                             self.player.automaticallyWaitsToMinimizeStalling = true
-                            self.player.rate = self.playbackRate
+                            self.player.rate = self.effectivePlaybackRate
                             self.isPlaying = true
                         }
                         self.isBuffering = (self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
@@ -1229,18 +1243,19 @@ final class AudioPlayerEngine {
         )
     }
 
-    private func startLoadingTrack(_ track: Track, forceRefresh: Bool) {
+    private func startLoadingTrack(_ track: Track, forceRefresh: Bool, startPaused: Bool = false) {
         flushTrackedListeningSeconds(resetForNewPlay: false)
 
         activeLoadGeneration += 1
         activeItemGeneration += 1
         let generation = activeLoadGeneration
         let itemGeneration = activeItemGeneration
-        userRequestedPause = false
+        userRequestedPause = startPaused
+        syncRateMultiplier = 1.0
         isSeeking = false
         pendingInitialSeekSeconds = nil
         awaitingInitialSeekCompletion = false
-        pendingStartPaused = false
+        pendingStartPaused = startPaused
         directMP4FailedForCurrentTrack = false
         activeSeekID += 1
         seekRecoveryTask?.cancel()
@@ -1330,7 +1345,14 @@ final class AudioPlayerEngine {
                 duration = dur
             }
             applyBadge(for: primary)
-            mountNativePlayerItem(warmItem, isProgressive: primary.isProgressiveFallback, isHLS: primary.isHLS, track: track, itemGeneration: itemGeneration)
+            mountNativePlayerItem(
+                warmItem,
+                isProgressive: primary.isProgressiveFallback,
+                isHLS: primary.isHLS,
+                track: track,
+                itemGeneration: itemGeneration,
+                startPaused: startPaused
+            )
             schedulePostLoadQueueAndPrewarm(from: track)
             return
         }
@@ -1349,7 +1371,14 @@ final class AudioPlayerEngine {
                 self.isPlayingOffline = true
                 self.activeStreamBadge = "OFFLINE M4A"
                 let item = AVPlayerItem(url: localURL)
-                self.mountNativePlayerItem(item, isProgressive: false, isHLS: false, track: track, itemGeneration: itemGeneration)
+                self.mountNativePlayerItem(
+                    item,
+                    isProgressive: false,
+                    isHLS: false,
+                    track: track,
+                    itemGeneration: itemGeneration,
+                    startPaused: startPaused
+                )
                 self.schedulePostLoadQueueAndPrewarm(from: track)
                 return
             }
@@ -1376,7 +1405,12 @@ final class AudioPlayerEngine {
                     preferDirectForDSP: self.isDSPActive
                 )
                 self.activeCandidateIndex = 0
-                self.playCandidate(at: 0, track: track, itemGeneration: itemGeneration)
+                self.playCandidate(
+                    at: 0,
+                    track: track,
+                    itemGeneration: itemGeneration,
+                    startPaused: startPaused
+                )
                 self.schedulePostLoadQueueAndPrewarm(from: track)
             } catch {
                 guard !Task.isCancelled, self.activeLoadGeneration == generation, self.activeItemGeneration == itemGeneration else { return }
@@ -1650,7 +1684,7 @@ final class AudioPlayerEngine {
                                 self.currentTime = clamped
                                 if !keepPaused && !self.userRequestedPause {
                                     self.player.automaticallyWaitsToMinimizeStalling = true
-                                    self.player.rate = self.playbackRate
+                                    self.player.rate = self.effectivePlaybackRate
                                     self.isPlaying = true
                                 } else {
                                     self.player.pause()
@@ -1665,7 +1699,7 @@ final class AudioPlayerEngine {
                         self.isBuffering = false
                         if !self.userRequestedPause && !self.pendingStartPaused {
                             self.player.automaticallyWaitsToMinimizeStalling = true
-                            self.player.rate = self.playbackRate
+                            self.player.rate = self.effectivePlaybackRate
                             self.isPlaying = true
                         } else {
                             self.player.pause()
@@ -1695,7 +1729,7 @@ final class AudioPlayerEngine {
         if targetInitialSeek != nil || startPaused {
             player.pause()
         } else {
-            player.rate = playbackRate
+            player.rate = effectivePlaybackRate
         }
 
         if !isPlayingOffline {
@@ -1765,7 +1799,7 @@ final class AudioPlayerEngine {
         activeStreamBadge = "YT WEB AUDIO"
         isBuffering = true
         configureAudioSession()
-        webKitFallback.play(videoId: track.id, playbackRate: playbackRate)
+        webKitFallback.play(videoId: track.id, playbackRate: effectivePlaybackRate)
 
         startupWatchdogTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 14_000_000_000)
@@ -1784,7 +1818,12 @@ final class AudioPlayerEngine {
             guard let self, self.isUsingWebKitFallback else { return }
             self.startupWatchdogTask?.cancel()
             self.isBuffering = false
-            self.isPlaying = true
+            if self.userRequestedPause || self.pendingStartPaused {
+                self.webKitFallback.pause()
+                self.isPlaying = false
+            } else {
+                self.isPlaying = true
+            }
             self.playbackError = nil
             self.updateNowPlayingPlaybackInfo()
         }
@@ -1804,6 +1843,7 @@ final class AudioPlayerEngine {
                 self.isBuffering = false
             }
             self.accumulateListeningProgress(isActivelyPlaying: playing && !self.isBuffering)
+            self.updateBeatEnergyMeter(isActivelyPlaying: playing && !self.isBuffering)
             if playingChanged {
                 self.updateNowPlayingPlaybackInfo()
             }
@@ -1828,17 +1868,46 @@ final class AudioPlayerEngine {
         } else {
             player.pause()
         }
+        AudioEQTapProcessor.shared.resetEnergyMeter()
+        audioEnergyLevel = 0.0
+        bassEnergyLevel = 0.0
+    }
+
+    private func updateBeatEnergyMeter(isActivelyPlaying: Bool) {
+        guard isActivelyPlaying else {
+            if audioEnergyLevel > 0.005 || bassEnergyLevel > 0.005 {
+                audioEnergyLevel *= 0.55
+                bassEnergyLevel *= 0.55
+                if audioEnergyLevel < 0.01 { audioEnergyLevel = 0 }
+                if bassEnergyLevel < 0.01 { bassEnergyLevel = 0 }
+            }
+            return
+        }
+
+        if let tap = AudioEQTapProcessor.shared.liveBeatEnergy() {
+            audioEnergyLevel = tap.overall
+            bassEnergyLevel = tap.bass
+        } else {
+            // Graceful playback-synced cadence fallback only when CoreMedia HLS/WebKit blocks MTAudioProcessingTap
+            let t = currentTime * Double(max(0.5, playbackRate))
+            let pulse = 0.5 + 0.5 * sin(t * 7.8) * cos(t * 3.1)
+            let accent = pow(max(0, sin(t * 4.2)), 4.0) * 0.35
+            let target = min(0.88, max(0.18, 0.28 + pulse * 0.34 + accent))
+            audioEnergyLevel += (target - audioEnergyLevel) * 0.35
+            bassEnergyLevel += (min(1.0, target * 1.1) - bassEnergyLevel) * 0.35
+        }
     }
 
     private func applyRateAndPitch() {
+        let rate = effectivePlaybackRate
         if isUsingWebKitFallback {
-            webKitFallback.setRate(playbackRate)
+            webKitFallback.setRate(rate)
             updateNowPlayingPlaybackInfo()
             return
         }
         player.currentItem?.audioTimePitchAlgorithm = pitchShiftWithSpeed ? .varispeed : .spectral
         if isPlaying {
-            player.rate = playbackRate
+            player.rate = rate
         }
         updateNowPlayingPlaybackInfo()
     }
@@ -1929,7 +1998,7 @@ final class AudioPlayerEngine {
     }
 
     private func configureTimeObserver() {
-        let interval = CMTime(seconds: 0.12, preferredTimescale: 600)
+        let interval = CMTime(seconds: 0.05, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
                 guard let self, !self.isUsingWebKitFallback, let currentItem = self.player.currentItem else { return }
@@ -1982,7 +2051,9 @@ final class AudioPlayerEngine {
                     self.isPlaying = true
                     self.isBuffering = false
                 }
-                self.accumulateListeningProgress(isActivelyPlaying: status == .playing && !self.isSeeking && !self.isBuffering)
+                let activelyPlaying = (status == .playing && !self.isSeeking && !self.isBuffering)
+                self.accumulateListeningProgress(isActivelyPlaying: activelyPlaying)
+                self.updateBeatEnergyMeter(isActivelyPlaying: activelyPlaying)
             }
         }
 
@@ -2107,7 +2178,7 @@ final class AudioPlayerEngine {
             let item = notification.object as? AVPlayerItem
             Task { @MainActor in
                 guard let self, !self.isUsingWebKitFallback, item === self.player.currentItem, self.isPlaying else { return }
-                self.player.playImmediately(atRate: self.playbackRate)
+                self.player.playImmediately(atRate: self.effectivePlaybackRate)
             }
         }
 
@@ -2139,7 +2210,7 @@ final class AudioPlayerEngine {
                         if self.isUsingWebKitFallback {
                             self.webKitFallback.resume()
                         } else {
-                            self.player.playImmediately(atRate: self.playbackRate)
+                            self.player.playImmediately(atRate: self.effectivePlaybackRate)
                         }
                         self.isPlaying = true
                         self.updateNowPlayingPlaybackInfo()
@@ -2187,7 +2258,7 @@ final class AudioPlayerEngine {
             MPMediaItemPropertyArtist: track.artist,
             MPMediaItemPropertyPlaybackDuration: max(duration, track.durationSeconds),
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(playbackRate) : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(effectivePlaybackRate) : 0.0
         ]
         if let album = track.album {
             info[MPMediaItemPropertyAlbumTitle] = album
@@ -2235,6 +2306,8 @@ final class AudioPlayerEngine {
         currentTime = 72
         isPlaying = true
         isBuffering = false
+        audioEnergyLevel = 0.58
+        bassEnergyLevel = 0.62
         activeStreamBadge = "AAC 131K"
         likedTrackIDs.insert(demoTracks[0].id)
         currentLyrics = TrackLyrics(

@@ -202,6 +202,84 @@ enum LRCParser {
         let score = titleSim * 0.5 + max(artistSim, artistMentioned ? 0.78 : 0) * 0.3 + durationScore * 0.2
         return (true, score)
     }
+
+    /// Tier 2 relaxed fuzzy validator: loosens duration & artist matching for remixes, uploader channels,
+    /// and regional title variants while STILL rejecting explicit instrumentals and unrelated songs.
+    static func evaluateRelaxedCandidate(
+        rawTitle: String,
+        rawArtist: String,
+        trackDuration: Double,
+        candidateTitle: String?,
+        candidateArtist: String?,
+        candidateDuration: Double?,
+        candidateInstrumental: Bool?,
+        syncedLyrics: String?,
+        plainLyrics: String?
+    ) -> (valid: Bool, isSynced: Bool, score: Double) {
+        if isInstrumentalTrackTitle(rawTitle) { return (false, false, 0) }
+        if candidateInstrumental == true { return (false, false, 0) }
+
+        let syncedTrim = syncedLyrics?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let plainTrim = plainLyrics?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasSynced = !syncedTrim.isEmpty && parse(syncedTrim).count >= 4
+        let hasPlain = !plainTrim.isEmpty && parsePlainLines(plainTrim).count >= 4
+        guard hasSynced || hasPlain else { return (false, false, 0) }
+
+        let cleanTitle = cleanTrackTitle(rawTitle).isEmpty ? rawTitle : cleanTrackTitle(rawTitle)
+        let cleanedArtist = cleanArtist(rawArtist)
+        let candTitle = cleanTrackTitle(candidateTitle ?? "")
+        let candArtist = cleanArtist(candidateArtist ?? "")
+
+        let titleSim = computeTextSimilarity(cleanTitle, candTitle)
+        guard titleSim >= 0.50 else { return (false, false, 0) }
+
+        let normRawTitle = normalizeForCompare(rawTitle)
+        let normRawArtist = normalizeForCompare(rawArtist)
+        let normCandArtist = normalizeForCompare(candArtist)
+        let artistSim = computeTextSimilarity(cleanedArtist, candArtist)
+        let artistMentioned = normCandArtist.count >= 3 &&
+            (normRawTitle.contains(normCandArtist) || normRawArtist.contains(normCandArtist))
+
+        // Require either a loose artist connection OR a very strong title match when uploader != official artist
+        guard artistSim >= 0.25 || artistMentioned || titleSim >= 0.80 else {
+            return (false, false, 0)
+        }
+
+        var durationScore = 0.5
+        if trackDuration > 15, let candDur = candidateDuration, candDur > 15 {
+            if isSpeedModifiedTrackTitle(rawTitle) {
+                let ratio = trackDuration / candDur
+                guard ratio >= 0.55 && ratio <= 1.68 else { return (false, false, 0) }
+                durationScore = max(0.2, 1.0 - abs(ratio - 1.0) * 0.7)
+            } else {
+                let diff = abs(candDur - trackDuration)
+                guard diff <= 35.0 else { return (false, false, 0) }
+                durationScore = max(0.2, 1.0 - diff / 40.0)
+            }
+        }
+
+        let syncedBonus = hasSynced ? 0.18 : 0.0
+        let score = titleSim * 0.52 + max(artistSim, artistMentioned ? 0.72 : 0) * 0.28 + durationScore * 0.20 + syncedBonus
+        return (true, hasSynced, score)
+    }
+
+    /// Parses plain unsynced lyrics cleanly without ever synthesizing fake timestamps.
+    static func parsePlainLines(_ rawPlain: String) -> [LyricLine] {
+        var result: [LyricLine] = []
+        var prevWasBlank = true
+        for rawLine in rawPlain.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                if !prevWasBlank && !result.isEmpty {
+                    prevWasBlank = true
+                }
+                continue
+            }
+            prevWasBlank = false
+            result.append(LyricLine(id: result.count, timeSeconds: nil, text: trimmed))
+        }
+        return result
+    }
 }
 
 actor LyricsService {
@@ -213,6 +291,10 @@ actor LyricsService {
 
     private init() {}
 
+    /// 3-Tier Multi-Source Lyrics Pipeline:
+    /// 1) LRCLIB strict synced
+    /// 2) LRCLIB relaxed fuzzy match (synced preferred, plain fallback; still rejects instrumentals)
+    /// 3) YouTube Music official plain lyrics explicitly badged as `"Lirik YT Music"`
     func fetchLyrics(for track: Track, session: YTMusicSession?) async -> TrackLyrics? {
         if LRCParser.isInstrumentalTrackTitle(track.title) {
             return nil
@@ -224,10 +306,16 @@ actor LyricsService {
             return cached
         }
 
-        // Strict verified synced lyrics only — NEVER show mismatched or unsynced fake-timed lyrics
+        // Tier 1 (strict synced) -> Tier 2 (relaxed fuzzy) on LRCLIB
         if let lrclib = await fetchFromLRCLIB(track: track) {
             if canCache { storeInCache(lrclib, forKey: track.id) }
             return lrclib
+        }
+
+        // Tier 3: YouTube Music official plain lyrics fallback (explicitly badged, zero fake timestamps!)
+        if let ytPlain = await fetchFromYTMusic(track: track, session: session) {
+            if canCache { storeInCache(ytPlain, forKey: track.id) }
+            return ytPlain
         }
 
         return nil
@@ -256,8 +344,9 @@ actor LyricsService {
         let cleanTitle = LRCParser.cleanTrackTitle(track.title)
         let effectiveTitle = cleanTitle.isEmpty ? track.title : cleanTitle
         let primaryArtist = LRCParser.cleanArtist(track.artist)
+        var collectedPayloads: [LRCLIBPayload] = []
 
-        // 1. Direct /api/get for unmodified tracks
+        // Tier 1a: Direct /api/get for unmodified tracks
         if !primaryArtist.isEmpty && !LRCParser.isSpeedModifiedTrackTitle(track.title) {
             var components = URLComponents(string: "https://lrclib.net/api/get")
             var queryItems = [
@@ -270,6 +359,7 @@ actor LyricsService {
             components?.queryItems = queryItems
 
             if let url = components?.url, let payload = await fetchLRCLIBPayload(url: url) {
+                collectedPayloads.append(payload)
                 let eval = LRCParser.evaluateCandidate(
                     rawTitle: track.title,
                     rawArtist: track.artist,
@@ -293,8 +383,8 @@ actor LyricsService {
             }
         }
 
-        // 2. Search LRCLIB and strictly evaluate every candidate
-        var bestMatch: (payload: LRCLIBPayload, score: Double)?
+        // Tier 1b: Search LRCLIB and evaluate strictly first
+        var bestStrict: (payload: LRCLIBPayload, score: Double)?
         let queries = Array(Set(["\(effectiveTitle) \(primaryArtist)".trimmingCharacters(in: .whitespaces), effectiveTitle]))
             .filter { $0.count >= 2 }
 
@@ -303,7 +393,7 @@ actor LyricsService {
             searchComp?.queryItems = [URLQueryItem(name: "q", value: query)]
             guard let searchURL = searchComp?.url else { continue }
             var req = URLRequest(url: searchURL)
-            req.setValue("AuroraMusic/1.4.0 (iOS)", forHTTPHeaderField: "User-Agent")
+            req.setValue("AuroraMusic/1.5.0 (iOS)", forHTTPHeaderField: "User-Agent")
             req.timeoutInterval = 10
 
             guard let (data, response) = try? await URLSession.shared.data(for: req),
@@ -312,6 +402,8 @@ actor LyricsService {
                   let list = try? JSONDecoder().decode([LRCLIBPayload].self, from: data) else {
                 continue
             }
+
+            collectedPayloads.append(contentsOf: list)
 
             for item in list {
                 let eval = LRCParser.evaluateCandidate(
@@ -325,15 +417,15 @@ actor LyricsService {
                     syncedLyrics: item.syncedLyrics
                 )
                 if eval.valid {
-                    if bestMatch == nil || eval.score > (bestMatch?.score ?? 0) {
-                        bestMatch = (item, eval.score)
+                    if bestStrict == nil || eval.score > (bestStrict?.score ?? 0) {
+                        bestStrict = (item, eval.score)
                     }
                 }
             }
-            if let best = bestMatch, best.score >= 0.84 { break }
+            if let best = bestStrict, best.score >= 0.84 { break }
         }
 
-        if let best = bestMatch, let synced = best.payload.syncedLyrics {
+        if let best = bestStrict, let synced = best.payload.syncedLyrics {
             let parsed = LRCParser.scaleSyncedLines(
                 LRCParser.parse(synced),
                 lrcDuration: best.payload.duration,
@@ -344,12 +436,64 @@ actor LyricsService {
             }
         }
 
+        // Tier 2: Relaxed fuzzy match over collected LRCLIB candidates (synced preferred, plain fallback)
+        var bestRelaxed: (payload: LRCLIBPayload, isSynced: Bool, score: Double)?
+        for item in collectedPayloads {
+            let eval = LRCParser.evaluateRelaxedCandidate(
+                rawTitle: track.title,
+                rawArtist: track.artist,
+                trackDuration: track.durationSeconds,
+                candidateTitle: item.trackName,
+                candidateArtist: item.artistName,
+                candidateDuration: item.duration,
+                candidateInstrumental: item.instrumental,
+                syncedLyrics: item.syncedLyrics,
+                plainLyrics: item.plainLyrics
+            )
+            if eval.valid {
+                if bestRelaxed == nil || eval.score > (bestRelaxed?.score ?? 0) {
+                    bestRelaxed = (item, eval.isSynced, eval.score)
+                }
+            }
+        }
+
+        if let best = bestRelaxed {
+            if best.isSynced, let synced = best.payload.syncedLyrics {
+                let parsed = LRCParser.scaleSyncedLines(
+                    LRCParser.parse(synced),
+                    lrcDuration: best.payload.duration,
+                    trackDuration: track.durationSeconds
+                )
+                if parsed.count >= 4 {
+                    return TrackLyrics(lines: parsed, isSynced: true, source: "LRCLIB Synced")
+                }
+            }
+            if let plain = best.payload.plainLyrics {
+                let lines = LRCParser.parsePlainLines(plain)
+                if lines.count >= 4 {
+                    return TrackLyrics(lines: lines, isSynced: false, source: "Lirik LRCLIB")
+                }
+            }
+        }
+
         return nil
+    }
+
+    private func fetchFromYTMusic(track: Track, session: YTMusicSession?) async -> TrackLyrics? {
+        guard let rawText = try? await YTMusicClient.shared.fetchYTMusicPlainLyrics(
+            videoId: track.id,
+            session: session
+        ) else {
+            return nil
+        }
+        let lines = LRCParser.parsePlainLines(rawText)
+        guard lines.count >= 3 else { return nil }
+        return TrackLyrics(lines: lines, isSynced: false, source: "Lirik YT Music")
     }
 
     private func fetchLRCLIBPayload(url: URL) async -> LRCLIBPayload? {
         var req = URLRequest(url: url)
-        req.setValue("AuroraMusic/1.4.0 (iOS)", forHTTPHeaderField: "User-Agent")
+        req.setValue("AuroraMusic/1.5.0 (iOS)", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 10
 
         guard let (data, response) = try? await URLSession.shared.data(for: req),

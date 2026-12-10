@@ -55,8 +55,8 @@ enum PosterVideoExporter {
             if Task.isCancelled { return nil }
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
 
-            // Stage 1: Apple Vision Salient Foreground Instance Mask using continuous scaled alpha matte
-            // + Cinema Edge Refinement (halo choke + silky feathering + smooth S-curve -> ZERO jagged/halo edges!)
+            // Stage 1: Apple Vision Salient Foreground Instance Mask (retains held props like phones!)
+            // + Hole-Preserving Cinema Edge Refinement (subtle choke 0.55 + silky feather 0.95 + interior hole lock!)
             let instanceReq = VNGenerateForegroundInstanceMaskRequest()
             do {
                 try handler.perform([instanceReq])
@@ -69,8 +69,8 @@ enum PosterVideoExporter {
                     if let refinedCG = applyRefinedAlphaMatte(
                         to: cgImage,
                         rawMaskBuffer: rawMaskBuffer,
-                        chokeRadius: 0.75,
-                        featherSigma: 1.15
+                        chokeRadius: 0.55,
+                        featherSigma: 0.95
                     ), hasMeaningfulForeground(in: refinedCG) {
                         return UIImage(cgImage: refinedCG, scale: 1.0, orientation: .up)
                     }
@@ -92,8 +92,8 @@ enum PosterVideoExporter {
                 if let refinedCG = applyRefinedAlphaMatte(
                     to: cgImage,
                     rawMaskBuffer: maskObs.pixelBuffer,
-                    chokeRadius: 0.85,
-                    featherSigma: 1.25
+                    chokeRadius: 0.55,
+                    featherSigma: 0.95
                 ), hasMeaningfulForeground(in: refinedCG) {
                     return UIImage(cgImage: refinedCG, scale: 1.0, orientation: .up)
                 }
@@ -104,11 +104,13 @@ enum PosterVideoExporter {
         }.value
     }
 
-    /// Cinema-grade CoreImage alpha matte refiner:
-    /// 1. Scales the Vision mask cleanly with Lanczos/bicubic interpolation to exact photo dimensions
-    /// 2. Applies subtle inward morphology choke (`CIMorphologyMinimum`) to strip background sky/water halo fringe
-    /// 3. Smooths micro-aliasing with `CIGaussianBlur` + gentle S-curve alpha contrast (`CIColorMatrix`)
-    /// 4. Composites via `CIBlendWithMask` over pure transparent alpha for razor-smooth hair, clothing & fingers!
+    /// Hole-Preserving CoreImage alpha matte refiner:
+    /// 1. Scales the Vision mask cleanly with linear interpolation to exact photo dimensions
+    /// 2. Applies subtle inward anti-halo choke (`CIMorphologyMinimum`, radius `0.55`) — never dilates holes shut!
+    /// 3. Builds an interior-hole guard so transparent gaps (e.g. arm-to-torso gaps on anime/Free Fire characters) stay crisp
+    /// 4. Applies silky feather (`CIGaussianBlur`, sigma `0.95`) + edge-preserving alpha curve, intersected via `CIMinimumCompositing`
+    ///    with the hole guard so Gaussian blur never bleeds foreground opacity into interior holes
+    /// 5. Composites via `CIBlendWithMask` over pure transparent alpha!
     private static func applyRefinedAlphaMatte(
         to sourceCG: CGImage,
         rawMaskBuffer: CVPixelBuffer,
@@ -120,34 +122,58 @@ enum PosterVideoExporter {
         let scaleX = origCI.extent.width / max(1, rawMaskCI.extent.width)
         let scaleY = origCI.extent.height / max(1, rawMaskCI.extent.height)
 
-        var refinedMask = rawMaskCI
+        var chokedMask = rawMaskCI
             .samplingLinear()
             .transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
             .clampedToExtent()
 
-        // Gentle inward choke removes bright sky/cyan edge bleed on dark hair & clothing
-        if chokeRadius > 0.1, let choke = CIFilter(name: "CIMorphologyMinimum") {
-            choke.setValue(refinedMask, forKey: kCIInputImageKey)
+        // Subtle inward anti-halo choke strips bright sky/cyan fringe without closing interior transparent gaps
+        if chokeRadius > 0.05, let choke = CIFilter(name: "CIMorphologyMinimum") {
+            choke.setValue(chokedMask, forKey: kCIInputImageKey)
             choke.setValue(chokeRadius, forKey: kCIInputRadiusKey)
             if let choked = choke.outputImage {
-                refinedMask = choked
+                chokedMask = choked.cropped(to: origCI.extent)
+            }
+        } else {
+            chokedMask = chokedMask.cropped(to: origCI.extent)
+        }
+
+        // Hole-preservation guard: locks true interior background gaps (alpha <= ~0.06) to 0.0
+        // while keeping anti-aliased foreground edges (>= 0.45) near 1.0 so blur can't seal arm-to-torso holes
+        var holeGuard = chokedMask
+        if let guardMatrix = CIFilter(name: "CIColorMatrix") {
+            guardMatrix.setValue(chokedMask, forKey: kCIInputImageKey)
+            guardMatrix.setValue(CIVector(x: 2.15, y: 0, z: 0, w: 0), forKey: "inputRVector")
+            guardMatrix.setValue(CIVector(x: 0, y: 2.15, z: 0, w: 0), forKey: "inputGVector")
+            guardMatrix.setValue(CIVector(x: 0, y: 0, z: 2.15, w: 0), forKey: "inputBVector")
+            guardMatrix.setValue(CIVector(x: 0, y: 0, z: 0, w: 1.0), forKey: "inputAVector")
+            guardMatrix.setValue(CIVector(x: -0.12, y: -0.12, z: -0.12, w: 0), forKey: "inputBiasVector")
+            if let guarded = guardMatrix.outputImage?.cropped(to: origCI.extent) {
+                if let clamp = CIFilter(name: "CIColorClamp") {
+                    clamp.setValue(guarded, forKey: kCIInputImageKey)
+                    clamp.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputMinComponents")
+                    clamp.setValue(CIVector(x: 1, y: 1, z: 1, w: 1), forKey: "inputMaxComponents")
+                    holeGuard = clamp.outputImage?.cropped(to: origCI.extent) ?? guarded
+                } else {
+                    holeGuard = guarded
+                }
             }
         }
 
         // Silky sub-pixel edge feathering
-        refinedMask = refinedMask
+        var refinedMask = chokedMask
             .clampedToExtent()
             .applyingGaussianBlur(sigma: featherSigma)
             .cropped(to: origCI.extent)
 
-        // Smooth edge contrast curve (preserves semi-transparent anti-aliased edge while cleaning faint dust)
+        // Edge-preserving alpha curve (keeps soft anti-aliased edge while clearing faint dust)
         if let curve = CIFilter(name: "CIColorMatrix") {
             curve.setValue(refinedMask, forKey: kCIInputImageKey)
-            curve.setValue(CIVector(x: 1.18, y: 0, z: 0, w: 0), forKey: "inputRVector")
-            curve.setValue(CIVector(x: 0, y: 1.18, z: 0, w: 0), forKey: "inputGVector")
-            curve.setValue(CIVector(x: 0, y: 0, z: 1.18, w: 0), forKey: "inputBVector")
+            curve.setValue(CIVector(x: 1.22, y: 0, z: 0, w: 0), forKey: "inputRVector")
+            curve.setValue(CIVector(x: 0, y: 1.22, z: 0, w: 0), forKey: "inputGVector")
+            curve.setValue(CIVector(x: 0, y: 0, z: 1.22, w: 0), forKey: "inputBVector")
             curve.setValue(CIVector(x: 0, y: 0, z: 0, w: 1.0), forKey: "inputAVector")
-            curve.setValue(CIVector(x: -0.09, y: -0.09, z: -0.09, w: 0), forKey: "inputBiasVector")
+            curve.setValue(CIVector(x: -0.11, y: -0.11, z: -0.11, w: 0), forKey: "inputBiasVector")
             if let curved = curve.outputImage?.cropped(to: origCI.extent) {
                 if let clamp = CIFilter(name: "CIColorClamp") {
                     clamp.setValue(curved, forKey: kCIInputImageKey)
@@ -157,6 +183,15 @@ enum PosterVideoExporter {
                 } else {
                     refinedMask = curved
                 }
+            }
+        }
+
+        // Prevent Gaussian blur from bleeding into interior transparent holes
+        if let minFilter = CIFilter(name: "CIMinimumCompositing") {
+            minFilter.setValue(refinedMask, forKey: kCIInputImageKey)
+            minFilter.setValue(holeGuard, forKey: kCIInputBackgroundImageKey)
+            if let preserved = minFilter.outputImage?.cropped(to: origCI.extent) {
+                refinedMask = preserved
             }
         }
 

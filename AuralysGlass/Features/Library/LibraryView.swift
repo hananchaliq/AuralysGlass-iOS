@@ -60,19 +60,34 @@ struct LibraryView: View {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     // Header + Horizontal Filter Underline Tabs (Matches Frames 00:14-00:15)
                     VStack(alignment: .leading, spacing: 14) {
-                        HStack {
+                        HStack(spacing: 8) {
                             Text("Pustaka")
                                 .font(.system(size: 30, weight: .bold, design: .rounded))
                                 .foregroundStyle(.white)
                             Spacer()
                             Button {
                                 Haptics.medium()
+                                newPlaylistName = ""
+                                syncNewPlaylistToYT = authManager.isSignedIn
+                                showCreatePlaylistSheet = true
+                            } label: {
+                                Label("Buat Playlist", systemImage: "plus")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(Color.white, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                Haptics.medium()
                                 showSpotifyImportSheet = true
                             } label: {
-                                Label("Impor Spotify", systemImage: "arrow.down.doc.fill")
+                                Label("Spotify", systemImage: "arrow.down.doc.fill")
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(Color(red: 0.12, green: 0.86, blue: 0.40))
-                                    .padding(.horizontal, 12)
+                                    .padding(.horizontal, 11)
                                     .padding(.vertical, 8)
                                     .background(Color(red: 0.11, green: 0.73, blue: 0.33).opacity(0.16), in: Capsule())
                                     .overlay(
@@ -262,10 +277,9 @@ struct LibraryView: View {
                         onSelectLocalPlaylist(pl)
                     } label: {
                         HStack(spacing: 12) {
-                            CachedArtworkView(
-                                url: pl.tracks.first?.thumbnailURL,
+                            PlaylistCollageArtworkView(
+                                tracks: pl.tracks,
                                 cornerRadius: 10,
-                                fallbackIcon: "music.note.list",
                                 maxPixelSize: 160
                             )
                             .frame(width: 52, height: 52)
@@ -392,10 +406,9 @@ struct LibraryView: View {
 
     private func smartPlaylistCard(_ playlist: LocalPlaylist) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            CachedArtworkView(
-                url: playlist.tracks.first?.highResArtworkURL,
+            PlaylistCollageArtworkView(
+                tracks: playlist.tracks,
                 cornerRadius: 14,
-                fallbackIcon: "music.note.list",
                 maxPixelSize: 320
             )
             .aspectRatio(1, contentMode: .fit)

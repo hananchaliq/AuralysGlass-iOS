@@ -1,24 +1,24 @@
 import Foundation
 import Observation
 
-/// Optical Liquid Glass configuration matching the user's exact reference settings:
-/// Refraksi Kaca = 13, Chromatic Aberration = 6, Lebar Bevel = 20%, Blur Navbar = 7px,
-/// Tint Opacity = 38%, Saturation = 220%, Ukuran Keluar Lensa (Pop) = 1.06x,
-/// Elastisitas Jelly Motion = 0.70, Tampilkan Lensa Terus = OFF, Mode Terang = OFF.
+/// Optical Liquid Glass configuration tuned 1:1 to WhatsApp iOS Liquid Glass Dock (v1.5.0):
+/// Refraksi Kaca = 18, Chromatic Aberration = 10, Lebar Bevel = 26%, Blur Navbar = 7px,
+/// Tint Opacity = 36%, Saturation = 225%, Ukuran Keluar Lensa (Pop) = 1.18x,
+/// Elastisitas Jelly Motion = 0.85, Tampilkan Lensa Terus = OFF, Mode Terang = OFF.
 @Observable
 @MainActor
 final class LiquidGlassConfig {
-    private static let storageKey = "aurora_liquid_glass_config_v3"
+    private static let storageKey = "aurora_liquid_glass_config_v4"
 
-    // Exact defaults locked to user reference screenshot #2
-    static let defaultRefraction: Double = 13
-    static let defaultChromatic: Double = 6
-    static let defaultBezelWidth: Double = 20
+    // Exact WA iOS Liquid Glass v1.5.0 defaults
+    static let defaultRefraction: Double = 18
+    static let defaultChromatic: Double = 10
+    static let defaultBezelWidth: Double = 26
     static let defaultBarBlur: Double = 7
-    static let defaultTintOpacity: Double = 38
-    static let defaultSaturation: Double = 220
-    static let defaultLoupePop: Double = 1.06
-    static let defaultJelly: Double = 0.70
+    static let defaultTintOpacity: Double = 36
+    static let defaultSaturation: Double = 225
+    static let defaultLoupePop: Double = 1.18
+    static let defaultJelly: Double = 0.85
     static let defaultAlwaysShowLens: Bool = false
     static let defaultOverLight: Bool = false
     static let defaultAutoDriftBg: Bool = true

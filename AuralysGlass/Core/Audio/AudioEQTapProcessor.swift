@@ -47,9 +47,46 @@ final class AudioEQTapProcessor: @unchecked Sendable {
     static let centerFrequencies: [Double] = [60, 230, 910, 3600, 14000]
     static let shared = AudioEQTapProcessor()
 
+    struct AudioEnergySample: Sendable {
+        var overall: Float = 0
+        var bass: Float = 0
+        var updatedAt: CFAbsoluteTime = 0
+    }
+
     private let paramsLock = OSAllocatedUnfairLock<AudioDSPParameters>(initialState: AudioDSPParameters())
+    private let energyLock = OSAllocatedUnfairLock<AudioEnergySample>(initialState: AudioEnergySample())
 
     private init() {}
+
+    /// Wait-free publish from the real-time audio render thread (`withLockIfAvailable` never blocks CoreAudio).
+    func publishAudioEnergy(overall: Float, bass: Float) {
+        let clampedOverall = min(max(overall, 0), 1)
+        let clampedBass = min(max(bass, 0), 1)
+        let now = CFAbsoluteTimeGetCurrent()
+        _ = energyLock.withLockIfAvailable { state in
+            state.overall = clampedOverall
+            state.bass = clampedBass
+            state.updatedAt = now
+        }
+    }
+
+    /// Returns live smoothed RMS overall + bass beat energy (`0.0...1.0`) when audio tap is actively flowing,
+    /// or `nil` if playback is paused / using a backend without `MTAudioProcessingTap` (e.g. HLS).
+    func liveBeatEnergy(maxAgeSeconds: CFTimeInterval = 0.35) -> (overall: Double, bass: Double)? {
+        let snap = energyLock.withLock { $0 }
+        guard snap.updatedAt > 0, (CFAbsoluteTimeGetCurrent() - snap.updatedAt) <= maxAgeSeconds else {
+            return nil
+        }
+        return (Double(snap.overall), Double(snap.bass))
+    }
+
+    func resetEnergyMeter() {
+        energyLock.withLock { state in
+            state.overall = 0
+            state.bass = 0
+            state.updatedAt = 0
+        }
+    }
 
     func updateGains(_ bandsDB: [Double]) {
         guard bandsDB.count == 5 else { return }
@@ -321,6 +358,10 @@ private final class TapContext {
     private var combsR: [CombDelayLine] = []
     // 8D Spatial Audio 360-degree LFO phase
     private var spatialPhase: Double = 0.0
+    // Real-time beat-reactive RMS & 1-pole bass envelope state (zero allocations on audio thread)
+    private var bassLPState: Float = 0.0
+    private var smoothedOverallEnergy: Float = 0.0
+    private var smoothedBassEnergy: Float = 0.0
 
     init(owner rawPtr: UnsafeMutableRawPointer?) {
         if let rawPtr {
@@ -356,6 +397,9 @@ private final class TapContext {
         combsL.forEach { $0.reset() }
         combsR.forEach { $0.reset() }
         spatialPhase = 0.0
+        bassLPState = 0.0
+        smoothedOverallEnergy = 0.0
+        smoothedBassEnergy = 0.0
     }
 
     private func refreshParameters(force: Bool) {
@@ -384,13 +428,17 @@ private final class TapContext {
         guard isFloat32, frameCount > 0 else { return }
         refreshParameters(force: false)
 
-        // Zero-CPU fast bypass when Original / Flat
+        let abl = UnsafeMutableAudioBufferListPointer(bufferList)
+        let floatBytes = MemoryLayout<Float>.stride
+
+        // Always compute lightweight strided RMS overall + low-pass bass beat energy (even when DSP is Flat/Bypassed!)
+        measureBeatEnergy(abl: abl, frameCount: frameCount, floatBytes: floatBytes)
+
+        // Zero-DSP-CPU fast bypass when Original / Flat
         if lastParams.isBypassed { return }
 
-        let abl = UnsafeMutableAudioBufferListPointer(bufferList)
         let wet = Float(lastParams.reverbWet)
         let use8D = lastParams.spatial8DEnabled
-        let floatBytes = MemoryLayout<Float>.stride
 
         let hasStereoFX = (wet >= 0.01 || use8D)
 
@@ -548,5 +596,92 @@ private final class TapContext {
             right[idx] = AudioEQTapProcessor.softLimit(r)
             idx += stride
         }
+    }
+
+    /// Ultra-low-overhead strided RMS + 1-pole bass (~160Hz) energy extractor for real beat-reactive UI.
+    private func measureBeatEnergy(
+        abl: UnsafeMutableAudioBufferListPointer,
+        frameCount: Int,
+        floatBytes: Int
+    ) {
+        let step = 4
+        var sumSqAll: Float = 0
+        var sumSqBass: Float = 0
+        var samplesRead: Int = 0
+        // 1-pole low-pass coefficient targeting ~160Hz at effective strided sample rate
+        let effectiveSR = max(4000.0, sampleRate / Double(step))
+        let bassAlpha = Float(min(0.45, (2.0 * Double.pi * 160.0) / (effectiveSR + 2.0 * Double.pi * 160.0)))
+        var lp = bassLPState
+
+        if isNonInterleaved {
+            guard let ch0Data = abl.first?.mData else { return }
+            let ch0Safe = min(frameCount, Int(abl[0].mDataByteSize) / floatBytes)
+            guard ch0Safe > 0 else { return }
+            let ch0 = ch0Data.assumingMemoryBound(to: Float.self)
+            let ch1: UnsafeMutablePointer<Float>? = (abl.count >= 2 && Int(abl[1].mDataByteSize) / floatBytes >= ch0Safe)
+                ? abl[1].mData?.assumingMemoryBound(to: Float.self)
+                : nil
+
+            var i = 0
+            if let ch1 {
+                while i < ch0Safe {
+                    let s = (ch0[i] + ch1[i]) * 0.5
+                    if s.isFinite {
+                        lp += bassAlpha * (s - lp)
+                        sumSqAll += s * s
+                        sumSqBass += lp * lp
+                        samplesRead += 1
+                    }
+                    i += step
+                }
+            } else {
+                while i < ch0Safe {
+                    let s = ch0[i]
+                    if s.isFinite {
+                        lp += bassAlpha * (s - lp)
+                        sumSqAll += s * s
+                        sumSqBass += lp * lp
+                        samplesRead += 1
+                    }
+                    i += step
+                }
+            }
+        } else if let first = abl.first, let mData = first.mData {
+            let strideCh = max(1, interleavedStride)
+            let safeFrames = min(frameCount, Int(first.mDataByteSize) / (floatBytes * strideCh))
+            guard safeFrames > 0 else { return }
+            let ptr = mData.assumingMemoryBound(to: Float.self)
+            var frame = 0
+            while frame < safeFrames {
+                let base = frame * strideCh
+                let s = strideCh >= 2 ? (ptr[base] + ptr[base + 1]) * 0.5 : ptr[base]
+                if s.isFinite {
+                    lp += bassAlpha * (s - lp)
+                    sumSqAll += s * s
+                    sumSqBass += lp * lp
+                    samplesRead += 1
+                }
+                frame += step
+            }
+        }
+
+        bassLPState = lp.isFinite ? lp : 0
+        guard samplesRead > 0 else { return }
+
+        let invN = 1.0 / Float(samplesRead)
+        let rmsAll = sqrtf(sumSqAll * invN)
+        let rmsBass = sqrtf(sumSqBass * invN)
+
+        // Perceptual normalization mapping typical music dynamics into 0.0...1.0
+        let rawBass = min(1.0, max(0.0, (rmsBass - 0.015) * 3.4))
+        let rawOverall = min(1.0, max(0.0, (rmsAll - 0.012) * 2.4 + rawBass * 0.35))
+
+        // Fast attack for crisp kicks, smooth release for liquid decay
+        let overallAlpha: Float = rawOverall > smoothedOverallEnergy ? 0.46 : 0.16
+        let bassAlphaSmooth: Float = rawBass > smoothedBassEnergy ? 0.52 : 0.18
+        smoothedOverallEnergy += (rawOverall - smoothedOverallEnergy) * overallAlpha
+        smoothedBassEnergy += (rawBass - smoothedBassEnergy) * bassAlphaSmooth
+
+        owner?.publishAudioEnergy(overall: smoothedOverallEnergy, bass: smoothedBassEnergy)
     }
 }

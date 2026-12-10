@@ -136,9 +136,22 @@ actor OfflineStorageActor {
 final class OfflineDownloadManager {
     private(set) var downloadedRecords: [OfflineTrackRecord] = []
     private(set) var activeDownloadIDs: Set<String> = []
+    private(set) var batchDownloadTitle: String?
+    private(set) var batchDownloadCompleted: Int = 0
+    private(set) var batchDownloadTotal: Int = 0
     var lastDownloadError: String?
 
     private let storage = OfflineStorageActor()
+    @ObservationIgnored private var batchDownloadTask: Task<Void, Never>?
+
+    var isBatchDownloading: Bool {
+        batchDownloadTask != nil && batchDownloadTotal > 0
+    }
+
+    var batchProgress: Double {
+        guard batchDownloadTotal > 0 else { return 0 }
+        return min(1.0, Double(batchDownloadCompleted) / Double(batchDownloadTotal))
+    }
 
     var totalStorageFormatted: String {
         let bytes = downloadedRecords.reduce(Int64(0)) { $0 + $1.fileSizeBytes }
@@ -196,6 +209,45 @@ final class OfflineDownloadManager {
         } catch {
             lastDownloadError = "Download failed for \(track.title): \(error.localizedDescription)"
         }
+    }
+
+    func downloadPlaylist(
+        title: String,
+        tracks: [Track],
+        session: YTMusicSession?,
+        quality: AudioQuality
+    ) {
+        let pending = tracks.filter { !isDownloaded($0.id) }
+        guard !pending.isEmpty else { return }
+
+        batchDownloadTask?.cancel()
+        batchDownloadTitle = title
+        batchDownloadCompleted = 0
+        batchDownloadTotal = pending.count
+
+        batchDownloadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.batchDownloadTask = nil
+                self.batchDownloadTitle = nil
+                self.batchDownloadCompleted = 0
+                self.batchDownloadTotal = 0
+            }
+            for track in pending {
+                if Task.isCancelled { break }
+                await self.download(track: track, session: session, quality: quality)
+                if Task.isCancelled { break }
+                self.batchDownloadCompleted += 1
+            }
+        }
+    }
+
+    func cancelBatchDownload() {
+        batchDownloadTask?.cancel()
+        batchDownloadTask = nil
+        batchDownloadTitle = nil
+        batchDownloadCompleted = 0
+        batchDownloadTotal = 0
     }
 
     func delete(trackID: String) async {

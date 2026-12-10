@@ -8,6 +8,7 @@ struct AuroraApp: App {
     @State private var playerEngine = AudioPlayerEngine()
     @State private var glassConfig = LiquidGlassConfig()
     @State private var listenTogether = ListenTogetherManager()
+    @State private var updateChecker = AuroraUpdateChecker()
 
     var body: some Scene {
         WindowGroup {
@@ -18,8 +19,12 @@ struct AuroraApp: App {
                 .environment(playerEngine)
                 .environment(glassConfig)
                 .environment(listenTogether)
+                .environment(updateChecker)
                 .onOpenURL { url in
-                    _ = listenTogether.joinFromSyncLink(url.absoluteString)
+                    _ = listenTogether.joinFromSyncLink(
+                        url.absoluteString,
+                        displayName: authManager.displayName
+                    )
                 }
                 .onAppear {
                     playerEngine.attach(
@@ -31,9 +36,11 @@ struct AuroraApp: App {
                     statsManager.loadDemoPreviewStatsIfRequested()
                     playerEngine.loadDemoPreviewStateIfRequested()
 
-                    // Pre-warm watch-config visitorData so first song tap plays instantly
+                    // Pre-warm watch-config visitorData, enforce LRU disk cache limit, and check updates (24h throttled)
                     Task {
                         _ = await VisitorDataStore.shared.ensureVisitorData()
+                        _ = await ImageCacheStore.shared.pruneDiskCacheIfNeeded()
+                        await updateChecker.checkForUpdatesIfNeeded()
                     }
                     if authManager.isSignedIn {
                         Task {
