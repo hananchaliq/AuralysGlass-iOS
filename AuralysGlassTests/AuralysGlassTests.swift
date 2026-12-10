@@ -591,6 +591,206 @@ final class AuroraTests: XCTestCase {
         XCTAssertEqual(merged.localPlaylists.count, 2)
     }
 
+    func testStreamCandidateOrderingPrefersDirectMP4WhenDSPActive() {
+        let now = Date().addingTimeInterval(3600)
+        let hls = ResolvedAudioStream(
+            url: URL(string: "https://manifest.googlevideo.com/hls/audio.m3u8")!,
+            mimeType: "application/x-mpegURL",
+            bitrate: 128_000,
+            expiresAt: now,
+            userAgent: "TestUA",
+            isHLS: true,
+            isProgressiveFallback: false,
+            clientLabel: "VISIONOS-HLS"
+        )
+        let direct140 = ResolvedAudioStream(
+            url: URL(string: "https://rr1.googlevideo.com/videoplayback?itag=140")!,
+            mimeType: "audio/mp4; codecs=\"mp4a.40.2\"",
+            bitrate: 131_000,
+            expiresAt: now,
+            userAgent: "TestUA",
+            isHLS: false,
+            isProgressiveFallback: false,
+            clientLabel: "VISIONOS"
+        )
+        let progressive18 = ResolvedAudioStream(
+            url: URL(string: "https://rr1.googlevideo.com/videoplayback?itag=18")!,
+            mimeType: "video/mp4",
+            bitrate: 96_000,
+            expiresAt: now,
+            userAgent: "TestUA",
+            isHLS: false,
+            isProgressiveFallback: true,
+            clientLabel: "PRODUCER"
+        )
+
+        // Default (DSP bypassed): HLS first, then direct adaptive MP4, then progressive
+        let defaultOrder = AudioStreamSelector.orderedCandidates([hls, direct140, progressive18, hls], preferDirectForDSP: false)
+        XCTAssertEqual(defaultOrder.count, 3)
+        XCTAssertTrue(defaultOrder[0].isHLS)
+        XCTAssertFalse(defaultOrder[1].isHLS)
+        XCTAssertFalse(defaultOrder[1].isProgressiveFallback)
+        XCTAssertTrue(defaultOrder[2].isProgressiveFallback)
+
+        // DSP Active: Direct adaptive audio/mp4 MUST rank ahead of HLS so MTAudioProcessingTap attaches,
+        // while keeping HLS as resilient fallback.
+        let dspOrder = AudioStreamSelector.orderedCandidates([hls, progressive18, direct140], preferDirectForDSP: true)
+        XCTAssertEqual(dspOrder.count, 3)
+        XCTAssertEqual(dspOrder[0].url, direct140.url)
+        XCTAssertEqual(dspOrder[1].url, progressive18.url)
+        XCTAssertTrue(dspOrder[2].isHLS)
+
+        // HLS-only fallback remains available even when preferDirectForDSP == true
+        let hlsOnly = AudioStreamSelector.orderedCandidates([hls], preferDirectForDSP: true)
+        XCTAssertEqual(hlsOnly.count, 1)
+        XCTAssertTrue(hlsOnly[0].isHLS)
+    }
+
+    func testAuroraCloudSyncPreservesRemotePlaylistIdAndLegacyV1Compatibility() {
+        let track = Track(id: "t1", title: "Monokrom", artist: "Tulus", durationSeconds: 215)
+        let syncedPL = LocalPlaylist(
+            id: "PL_remote_abc",
+            title: "Favorit Malam",
+            tracks: [track],
+            isSyncedWithYTMusic: true,
+            remotePlaylistId: "PL_remote_abc",
+            createdAt: Date(timeIntervalSince1970: 500)
+        )
+        let localOnlyPL = LocalPlaylist(
+            id: "local_only_1",
+            title: "Offline Mix",
+            tracks: [track],
+            isSyncedWithYTMusic: false,
+            remotePlaylistId: nil,
+            createdAt: Date(timeIntervalSince1970: 400)
+        )
+
+        let sourceBlob = PersistedStatsBlob(
+            history: [],
+            trackStats: [:],
+            activeDayKeys: ["2026-12-10"],
+            localPlaylists: [syncedPL, localOnlyPL]
+        )
+        let payload = AuroraCloudSync.buildPayload(from: sourceBlob)
+        let encoded = AuroraCloudSync.encode(payload)
+        XCTAssertNotNil(encoded)
+        let decoded = AuroraCloudSync.decode(from: encoded ?? "")
+        XCTAssertNotNil(decoded)
+
+        let emptyLocal = PersistedStatsBlob(history: [], trackStats: [:], activeDayKeys: [], localPlaylists: [])
+        let merged = AuroraCloudSync.merge(local: emptyLocal, remote: decoded!)
+        let mergedSynced = merged.localPlaylists.first(where: { $0.id == "PL_remote_abc" })
+        let mergedLocal = merged.localPlaylists.first(where: { $0.id == "local_only_1" })
+        XCTAssertEqual(mergedSynced?.remotePlaylistId, "PL_remote_abc")
+        XCTAssertEqual(mergedSynced?.isSyncedWithYTMusic, true)
+        XCTAssertNil(mergedLocal?.remotePlaylistId)
+        XCTAssertEqual(mergedLocal?.isSyncedWithYTMusic, false)
+
+        // Existing local playlist without remotePlaylistId gets upgraded when remote carries rpid
+        let localWithoutRpid = PersistedStatsBlob(
+            history: [],
+            trackStats: [:],
+            activeDayKeys: [],
+            localPlaylists: [
+                LocalPlaylist(
+                    id: "PL_remote_abc",
+                    title: "Favorit Malam",
+                    tracks: [],
+                    isSyncedWithYTMusic: false,
+                    remotePlaylistId: nil,
+                    createdAt: Date(timeIntervalSince1970: 500)
+                )
+            ]
+        )
+        let upgraded = AuroraCloudSync.merge(local: localWithoutRpid, remote: decoded!)
+        let upgradedPL = upgraded.localPlaylists.first(where: { $0.id == "PL_remote_abc" })
+        XCTAssertEqual(upgradedPL?.remotePlaylistId, "PL_remote_abc")
+        XCTAssertEqual(upgradedPL?.isSyncedWithYTMusic, true)
+
+        // Legacy AURORA_SYNC_V1 JSON without "rpid" field must still decode cleanly
+        let legacyJSON = #"{"v":1,"updatedAt":1700000000000,"activeDayKeys":["2026-12-01"],"totalSeconds":120,"topTracks":[],"playlists":[{"id":"legacy_pl","title":"Old Sync","createdAt":1700000000000,"tracks":[]}]}"#
+        let legacyWire = AuroraCloudSync.prefix + Data(legacyJSON.utf8).base64EncodedString()
+        let legacyDecoded = AuroraCloudSync.decode(from: legacyWire)
+        XCTAssertNotNil(legacyDecoded)
+        XCTAssertEqual(legacyDecoded?.playlists.first?.id, "legacy_pl")
+        XCTAssertNil(legacyDecoded?.playlists.first?.rpid)
+    }
+
+    func testAudioDSPParametersBypassAndSoftLimiterSafety() {
+        var params = AudioDSPParameters()
+        XCTAssertTrue(params.isBypassed)
+        XCTAssertFalse(params.isDSPActive)
+
+        // Each DSP control flips isDSPActive independently
+        params.g0 = 6.0
+        XCTAssertFalse(params.isBypassed)
+        XCTAssertTrue(params.isDSPActive)
+
+        params = AudioDSPParameters()
+        params.spatial8DEnabled = true
+        XCTAssertTrue(params.isDSPActive)
+
+        params = AudioDSPParameters()
+        params.reverbWet = 0.25
+        XCTAssertTrue(params.isDSPActive)
+
+        params = AudioDSPParameters()
+        params.toneFilterMode = .lofi
+        XCTAssertTrue(params.isDSPActive)
+
+        params.toneFilterMode = .underwater
+        XCTAssertTrue(params.isDSPActive)
+
+        // Soft limiter: linear within knee [-0.78, 0.78], smooth monotonic compression above knee, bounded < 1.0
+        XCTAssertEqual(AudioEQTapProcessor.softLimit(0.5), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(AudioEQTapProcessor.softLimit(-0.6), -0.6, accuracy: 0.0001)
+
+        let hot1 = AudioEQTapProcessor.softLimit(1.2)
+        let hot2 = AudioEQTapProcessor.softLimit(3.5)
+        let hotNeg = AudioEQTapProcessor.softLimit(-3.5)
+        XCTAssertGreaterThan(hot1, 0.78)
+        XCTAssertLessThan(hot1, hot2)
+        XCTAssertLessThan(hot2, 0.99)
+        XCTAssertEqual(hotNeg, -hot2, accuracy: 0.0001)
+        XCTAssertEqual(AudioEQTapProcessor.softLimit(.nan), 0)
+        XCTAssertEqual(AudioEQTapProcessor.softLimit(.infinity), 0)
+    }
+
+    func testListeningThresholdAndExtendedMP4NormalizerWindow() throws {
+        // Real listening threshold: >= 15s for normal songs, >= 40% for tracks shorter than 38s
+        XCTAssertEqual(AudioPlayerEngine.playCountThresholdSeconds(forTrackDuration: 210), 15.0, accuracy: 0.001)
+        XCTAssertEqual(AudioPlayerEngine.playCountThresholdSeconds(forTrackDuration: 38), 15.0, accuracy: 0.001)
+        XCTAssertEqual(AudioPlayerEngine.playCountThresholdSeconds(forTrackDuration: 30), 12.0, accuracy: 0.001)
+        XCTAssertEqual(AudioPlayerEngine.playCountThresholdSeconds(forTrackDuration: 0), 15.0, accuracy: 0.001)
+
+        // Verify MP4DurationNormalizer handles moov box located well past 64 KB (> 80 KB padding)
+        func makeBox(_ type: String, payload: [UInt8]) -> [UInt8] {
+            let size = UInt32(8 + payload.count)
+            var out: [UInt8] = [
+                UInt8((size >> 24) & 0xFF), UInt8((size >> 16) & 0xFF),
+                UInt8((size >> 8) & 0xFF), UInt8(size & 0xFF)
+            ]
+            out.append(contentsOf: type.utf8)
+            out.append(contentsOf: payload)
+            return out
+        }
+
+        var mvhdPayload = [UInt8](repeating: 0, count: 24)
+        mvhdPayload[16] = 0x00; mvhdPayload[17] = 0x8F; mvhdPayload[18] = 0x40; mvhdPayload[19] = 0x04
+        let ftyp = makeBox("ftyp", payload: Array("dash".utf8))
+        let freePadding = makeBox("free", payload: [UInt8](repeating: 0, count: 80_000))
+        let mvex = makeBox("mvex", payload: [0, 0, 0, 0])
+        let moov = makeBox("moov", payload: makeBox("mvhd", payload: mvhdPayload) + mvex)
+
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aurora_test_extended_moov_\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        try Data(ftyp + freePadding + moov).write(to: tempURL)
+
+        XCTAssertTrue(MP4DurationNormalizer.normalizeFragmentedMP4File(at: tempURL))
+        XCTAssertFalse(MP4DurationNormalizer.normalizeFragmentedMP4File(at: tempURL))
+    }
+
     /// Live end-to-end verification on iOS Simulator: resolves Tulus - Teh Hijau (`5F28ye50-Kc`)
     /// and verifies Apple's real AVURLAsset loads playable audio tracks & duration > 60s.
     func testLiveAudioStreamResolvesAndLoadsInAppleAVAsset() async throws {

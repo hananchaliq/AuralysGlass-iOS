@@ -27,7 +27,7 @@ actor ListeningStatsStorageActor {
 
     func recordPlay(track: Track, listenedSeconds: Double = 30, dayKey: String) -> PersistedStatsBlob {
         let entry = PlayHistoryEntry(
-            id: "\(track.id)_\(Int(Date().timeIntervalSince1970))",
+            id: UUID().uuidString,
             track: track,
             playedAt: Date(),
             listenedSeconds: max(listenedSeconds, 1)
@@ -56,6 +56,24 @@ actor ListeningStatsStorageActor {
             blob.activeDayKeys.sort()
         }
 
+        persist()
+        return blob
+    }
+
+    func addListenedSeconds(_ extraSeconds: Double, forTrackID trackID: String) -> PersistedStatsBlob {
+        guard extraSeconds >= 1.0 else { return blob }
+        if var existing = blob.trackStats[trackID] {
+            existing.totalSeconds += extraSeconds
+            blob.trackStats[trackID] = existing
+        }
+        if let first = blob.history.first, first.track.id == trackID {
+            blob.history[0] = PlayHistoryEntry(
+                id: first.id,
+                track: first.track,
+                playedAt: first.playedAt,
+                listenedSeconds: first.listenedSeconds + extraSeconds
+            )
+        }
         persist()
         return blob
     }
@@ -175,11 +193,21 @@ final class ListeningStatsManager {
         apply(blob)
     }
 
-    func recordTrackPlay(_ track: Track) {
+    func recordTrackPlay(_ track: Track, listenedSeconds: Double? = nil) {
         let dayKey = Self.dayKey(for: Date())
-        let estimated = track.durationSeconds > 15 ? track.durationSeconds : 180
+        let fallback = track.durationSeconds > 15 ? track.durationSeconds : 30
+        let actual = max(1, listenedSeconds ?? fallback)
         Task {
-            let blob = await storage.recordPlay(track: track, listenedSeconds: estimated, dayKey: dayKey)
+            let blob = await storage.recordPlay(track: track, listenedSeconds: actual, dayKey: dayKey)
+            apply(blob)
+            onLocalStatsMutated?()
+        }
+    }
+
+    func addListenedSeconds(_ extraSeconds: Double, forTrackID trackID: String) {
+        guard extraSeconds >= 1.0 else { return }
+        Task {
+            let blob = await storage.addListenedSeconds(extraSeconds, forTrackID: trackID)
             apply(blob)
             onLocalStatsMutated?()
         }

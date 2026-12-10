@@ -1,8 +1,23 @@
 import SwiftUI
 
+private struct QueueRowItem: Identifiable {
+    let index: Int
+    let track: Track
+    let id: String
+}
+
 struct QueueSheetView: View {
     @Environment(AudioPlayerEngine.self) private var player
     @Environment(\.dismiss) private var dismiss
+
+    private var queueRows: [QueueRowItem] {
+        var counts: [String: Int] = [:]
+        return player.queue.enumerated().map { idx, track in
+            let occ = counts[track.id, default: 0]
+            counts[track.id] = occ + 1
+            return QueueRowItem(index: idx, track: track, id: "\(track.id)#\(occ)")
+        }
+    }
 
     var body: some View {
         @Bindable var bindablePlayer = player
@@ -57,7 +72,9 @@ struct QueueSheetView: View {
 
                     if !player.queue.isEmpty {
                         Section("Antrean (\(player.queue.count) lagu)") {
-                            ForEach(Array(player.queue.enumerated()), id: \.element.id) { index, track in
+                            ForEach(queueRows) { row in
+                                let index = row.index
+                                let track = row.track
                                 let isCurrent = index == player.currentIndex
                                 let isSmartPick = player.smartInjectedTrackIDs.contains(track.id)
 

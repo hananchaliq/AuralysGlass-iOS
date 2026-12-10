@@ -32,6 +32,10 @@ struct AudioDSPParameters: Equatable, Sendable {
             && reverbWet < 0.01
             && toneFilterMode == .off
     }
+
+    var isDSPActive: Bool {
+        !isBypassed
+    }
 }
 
 /// Genuine Real-Time Audio DSP Processor attached to `AVPlayerItem.audioMix` via Apple `MTAudioProcessingTap`:
@@ -100,6 +104,27 @@ final class AudioEQTapProcessor: @unchecked Sendable {
                 state.toneFilterMode = toneFilterMode
             }
         }
+    }
+
+    /// Thread-safe indicator of whether any real-time DSP effect (EQ, 8D, Reverb, Tone Filter) is active.
+    var isDSPActive: Bool {
+        paramsLock.withLock { $0.isDSPActive }
+    }
+
+    /// Fast C1-smooth soft-knee safety limiter (`tanhf` above -2.1 dBFS / `0.78`),
+    /// preventing harsh digital clipping when stacking Bass +12dB, Reverb & 8D Spatial DSP.
+    @inline(__always)
+    static func softLimit(_ sample: Float) -> Float {
+        guard sample.isFinite else { return 0 }
+        let knee: Float = 0.78
+        let ceiling: Float = 0.985
+        let absVal = abs(sample)
+        if absVal <= knee {
+            return sample
+        }
+        let headroom = ceiling - knee
+        let compressed = knee + headroom * tanhf((absVal - knee) / headroom)
+        return sample >= 0 ? compressed : -compressed
     }
 
     func currentGains() -> [Double] {
@@ -367,6 +392,8 @@ private final class TapContext {
         let use8D = lastParams.spatial8DEnabled
         let floatBytes = MemoryLayout<Float>.stride
 
+        let hasStereoFX = (wet >= 0.01 || use8D)
+
         if isNonInterleaved {
             let maxCh = min(abl.count, 2)
             var minSafeFrames = frameCount
@@ -382,10 +409,19 @@ private final class TapContext {
                 filterChannel(samples, count: chSafe, stride: 1, channelIndex: ch)
             }
             if maxCh == 2,
+               hasStereoFX,
                minSafeFrames > 0,
                let leftPtr = abl[0].mData?.assumingMemoryBound(to: Float.self),
                let rightPtr = abl[1].mData?.assumingMemoryBound(to: Float.self) {
                 applyStereoEffects(left: leftPtr, right: rightPtr, count: minSafeFrames, stride: 1, wet: wet, spatial8D: use8D)
+            } else {
+                for ch in 0..<maxCh {
+                    guard let mData = abl[ch].mData else { continue }
+                    let chSafe = min(frameCount, Int(abl[ch].mDataByteSize) / floatBytes)
+                    guard chSafe > 0 else { continue }
+                    let samples = mData.assumingMemoryBound(to: Float.self)
+                    applySoftLimiter(samples, count: chSafe, stride: 1)
+                }
             }
         } else if let first = abl.first, let mData = first.mData {
             let strideCh = max(1, interleavedStride)
@@ -396,14 +432,18 @@ private final class TapContext {
             for ch in 0..<chCount {
                 filterChannel(samples.advanced(by: ch), count: safeFrames, stride: strideCh, channelIndex: ch)
             }
-            if chCount == 2 {
+            if chCount == 2, hasStereoFX {
                 applyStereoEffects(left: samples, right: samples.advanced(by: 1), count: safeFrames, stride: strideCh, wet: wet, spatial8D: use8D)
+            } else {
+                for ch in 0..<chCount {
+                    applySoftLimiter(samples.advanced(by: ch), count: safeFrames, stride: strideCh)
+                }
             }
         }
     }
 
     private func filterChannel(_ ptr: UnsafeMutablePointer<Float>, count: Int, stride: Int, channelIndex ch: Int) {
-        // 5-band parametric EQ
+        // 5-band parametric EQ (preserves full float32 headroom between bands; soft-limited at output stage)
         for band in 0..<5 {
             let c = coeffs[band]
             if c.isIdentity { continue }
@@ -413,9 +453,17 @@ private final class TapContext {
             for _ in 0..<count {
                 let x = ptr[idx]
                 let y = c.b0 * x + s1
-                s1 = c.b1 * x - c.a1 * y + s2
-                s2 = c.b2 * x - c.a2 * y
-                ptr[idx] = max(-0.99, min(0.99, y))
+                let nextS1 = c.b1 * x - c.a1 * y + s2
+                let nextS2 = c.b2 * x - c.a2 * y
+                if y.isFinite {
+                    s1 = nextS1
+                    s2 = nextS2
+                    ptr[idx] = y
+                } else {
+                    s1 = 0
+                    s2 = 0
+                    ptr[idx] = 0
+                }
                 idx += stride
             }
             z1[ch][band] = s1
@@ -430,13 +478,29 @@ private final class TapContext {
             for _ in 0..<count {
                 let x = ptr[idx]
                 let y = c.b0 * x + s1
-                s1 = c.b1 * x - c.a1 * y + s2
-                s2 = c.b2 * x - c.a2 * y
-                ptr[idx] = max(-0.99, min(0.99, y))
+                let nextS1 = c.b1 * x - c.a1 * y + s2
+                let nextS2 = c.b2 * x - c.a2 * y
+                if y.isFinite {
+                    s1 = nextS1
+                    s2 = nextS2
+                    ptr[idx] = y
+                } else {
+                    s1 = 0
+                    s2 = 0
+                    ptr[idx] = 0
+                }
                 idx += stride
             }
             z1[ch][5] = s1
             z2[ch][5] = s2
+        }
+    }
+
+    private func applySoftLimiter(_ ptr: UnsafeMutablePointer<Float>, count: Int, stride: Int) {
+        var idx = 0
+        for _ in 0..<count {
+            ptr[idx] = AudioEQTapProcessor.softLimit(ptr[idx])
+            idx += stride
         }
     }
 
@@ -480,8 +544,8 @@ private final class TapContext {
                 r = r * gainR + center * (1.0 - gainR * 0.5)
             }
 
-            left[idx] = max(-0.99, min(0.99, l))
-            right[idx] = max(-0.99, min(0.99, r))
+            left[idx] = AudioEQTapProcessor.softLimit(l)
+            right[idx] = AudioEQTapProcessor.softLimit(r)
             idx += stride
         }
     }

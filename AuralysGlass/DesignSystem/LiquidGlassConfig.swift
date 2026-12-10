@@ -60,6 +60,8 @@ final class LiquidGlassConfig {
     }
 
     private var isRestoring = false
+    /// Monotonic counter incremented on every config mutation so MetalLiquidDockView detects changes in O(1).
+    @ObservationIgnored private(set) var configVersion: Int = 0
 
     init() {
         self.forcePreviewLens = ProcessInfo.processInfo.arguments.contains("--preview-lens")
@@ -122,6 +124,7 @@ final class LiquidGlassConfig {
 
     private func persist() {
         guard !isRestoring else { return }
+        configVersion &+= 1
         let snap = Snapshot(
             refraction: refraction,
             chromatic: chromatic,

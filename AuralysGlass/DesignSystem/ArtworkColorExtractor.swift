@@ -18,14 +18,17 @@ struct AmbientPalette: Equatable, Sendable {
 actor ArtworkColorExtractor {
     static let shared = ArtworkColorExtractor()
 
+    private static let maxCacheEntries = 120
     private let context = CIContext(options: [.workingColorSpace: NSNull()])
     private var cache: [URL: AmbientPalette] = [:]
+    private var cacheOrder: [URL] = []
 
     private init() {}
 
     func palette(for url: URL?) async -> AmbientPalette {
         guard let url else { return .defaultAurora }
         if let cached = cache[url] {
+            touchCacheKey(url)
             return cached
         }
         guard let image = await ImageCacheStore.shared.image(for: url),
@@ -45,8 +48,27 @@ actor ArtworkColorExtractor {
         let c3 = boostVibrancy(averageColor(in: ciImage, rect: bottomRect))
 
         let extracted = AmbientPalette(primary: c1, secondary: c2, tertiary: c3)
-        cache[url] = extracted
+        storeInCache(extracted, forKey: url)
         return extracted
+    }
+
+    private func touchCacheKey(_ key: URL) {
+        if let idx = cacheOrder.firstIndex(of: key) {
+            cacheOrder.remove(at: idx)
+            cacheOrder.append(key)
+        }
+    }
+
+    private func storeInCache(_ palette: AmbientPalette, forKey key: URL) {
+        if let idx = cacheOrder.firstIndex(of: key) {
+            cacheOrder.remove(at: idx)
+        }
+        cache[key] = palette
+        cacheOrder.append(key)
+        while cacheOrder.count > Self.maxCacheEntries {
+            let oldest = cacheOrder.removeFirst()
+            cache.removeValue(forKey: oldest)
+        }
     }
 
     private func averageColor(in image: CIImage, rect: CGRect) -> UIColor {

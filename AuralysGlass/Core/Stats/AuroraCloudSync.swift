@@ -28,7 +28,22 @@ enum AuroraCloudSync {
         let id: String
         let title: String
         let createdAt: Int64
+        let rpid: String?
         let tracks: [CompactTrack]
+
+        init(
+            id: String,
+            title: String,
+            createdAt: Int64,
+            rpid: String? = nil,
+            tracks: [CompactTrack]
+        ) {
+            self.id = id
+            self.title = title
+            self.createdAt = createdAt
+            self.rpid = rpid
+            self.tracks = tracks
+        }
     }
 
     struct PayloadV1: Codable, Sendable {
@@ -67,6 +82,7 @@ enum AuroraCloudSync {
                 id: pl.id,
                 title: String(pl.title.prefix(48)),
                 createdAt: Int64(pl.createdAt.timeIntervalSince1970 * 1000),
+                rpid: pl.remotePlaylistId,
                 tracks: pl.tracks.prefix(24).map { t in
                     CompactTrack(
                         id: t.id,
@@ -117,6 +133,7 @@ enum AuroraCloudSync {
                         id: pl.id,
                         title: pl.title,
                         createdAt: pl.createdAt,
+                        rpid: pl.rpid,
                         tracks: pl.tracks.prefix(tier.plTracks).map {
                             CompactTrack(
                                 id: $0.id, t: $0.t, a: $0.a,
@@ -205,18 +222,23 @@ enum AuroraCloudSync {
                     thumbnailURL: $0.th.flatMap(URL.init(string:))
                 )
             }
+            let sanitizedRemoteId = (rpl.rpid?.isEmpty == false) ? rpl.rpid : nil
             if var existing = plMap[rpl.id] {
                 let seen = Set(existing.tracks.map(\.id))
                 let extras = expandedTracks.filter { !seen.contains($0.id) }
                 existing.tracks.append(contentsOf: extras)
+                if existing.remotePlaylistId == nil, let sanitizedRemoteId {
+                    existing.remotePlaylistId = sanitizedRemoteId
+                    existing.isSyncedWithYTMusic = true
+                }
                 plMap[rpl.id] = existing
             } else {
                 plMap[rpl.id] = LocalPlaylist(
                     id: rpl.id,
                     title: rpl.title,
                     tracks: expandedTracks,
-                    isSyncedWithYTMusic: true,
-                    remotePlaylistId: nil,
+                    isSyncedWithYTMusic: sanitizedRemoteId != nil,
+                    remotePlaylistId: sanitizedRemoteId,
                     createdAt: Date(timeIntervalSince1970: Double(rpl.createdAt) / 1000.0)
                 )
             }

@@ -207,7 +207,9 @@ enum LRCParser {
 actor LyricsService {
     static let shared = LyricsService()
 
+    private static let maxCacheEntries = 120
     private var cache: [String: TrackLyrics] = [:]
+    private var cacheOrder: [String] = []
 
     private init() {}
 
@@ -218,16 +220,36 @@ actor LyricsService {
 
         let canCache = track.durationSeconds > 15
         if canCache, let cached = cache[track.id] {
+            touchCacheKey(track.id)
             return cached
         }
 
         // Strict verified synced lyrics only — NEVER show mismatched or unsynced fake-timed lyrics
         if let lrclib = await fetchFromLRCLIB(track: track) {
-            if canCache { cache[track.id] = lrclib }
+            if canCache { storeInCache(lrclib, forKey: track.id) }
             return lrclib
         }
 
         return nil
+    }
+
+    private func touchCacheKey(_ key: String) {
+        if let idx = cacheOrder.firstIndex(of: key) {
+            cacheOrder.remove(at: idx)
+            cacheOrder.append(key)
+        }
+    }
+
+    private func storeInCache(_ lyrics: TrackLyrics, forKey key: String) {
+        if let idx = cacheOrder.firstIndex(of: key) {
+            cacheOrder.remove(at: idx)
+        }
+        cache[key] = lyrics
+        cacheOrder.append(key)
+        while cacheOrder.count > Self.maxCacheEntries {
+            let oldest = cacheOrder.removeFirst()
+            cache.removeValue(forKey: oldest)
+        }
     }
 
     private func fetchFromLRCLIB(track: Track) async -> TrackLyrics? {
@@ -281,7 +303,7 @@ actor LyricsService {
             searchComp?.queryItems = [URLQueryItem(name: "q", value: query)]
             guard let searchURL = searchComp?.url else { continue }
             var req = URLRequest(url: searchURL)
-            req.setValue("AuroraMusic/1.3.0 (iOS)", forHTTPHeaderField: "User-Agent")
+            req.setValue("AuroraMusic/1.4.0 (iOS)", forHTTPHeaderField: "User-Agent")
             req.timeoutInterval = 10
 
             guard let (data, response) = try? await URLSession.shared.data(for: req),
@@ -327,7 +349,7 @@ actor LyricsService {
 
     private func fetchLRCLIBPayload(url: URL) async -> LRCLIBPayload? {
         var req = URLRequest(url: url)
-        req.setValue("AuroraMusic/1.3.0 (iOS)", forHTTPHeaderField: "User-Agent")
+        req.setValue("AuroraMusic/1.4.0 (iOS)", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 10
 
         guard let (data, response) = try? await URLSession.shared.data(for: req),

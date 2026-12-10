@@ -23,6 +23,11 @@ final class BackdropCaptureBridge {
     weak var foregroundView: UIView?
     var miniSwipeOffsetX: CGFloat = 0
     var isPlayerExpanded: Bool = false
+    var onRequestHighRefresh: (() -> Void)?
+
+    func requestHighRefresh() {
+        onRequestHighRefresh?()
+    }
 }
 
 enum CaptureHostRole {
@@ -169,6 +174,7 @@ struct MetalLiquidDockView: UIViewRepresentable {
     let bridge: BackdropCaptureBridge
     let physics: LiquidLoupePhysics
     let glassConfig: LiquidGlassConfig
+    var player: AudioPlayerEngine? = nil
     let hasMiniPlayer: Bool
     let safeAreaBottom: CGFloat
     let isPlayerExpanded: Bool
@@ -178,6 +184,7 @@ struct MetalLiquidDockView: UIViewRepresentable {
             bridge: bridge,
             physics: physics,
             glassConfig: glassConfig,
+            player: player,
             hasMiniPlayer: hasMiniPlayer,
             safeAreaBottom: safeAreaBottom
         )
@@ -216,9 +223,54 @@ struct MetalLiquidDockView: UIViewRepresentable {
     final class Coordinator: NSObject, MTKViewDelegate {
         private static let maxInFlightFrames = 3
 
+        private struct ForegroundSignature: Equatable {
+            let activeIndex: Int
+            let hoveredIndex: Int?
+            let tabTapBounceIndex: Int?
+            let hasMiniPlayer: Bool
+            let trackID: String?
+            let trackTitle: String?
+            let isPlaying: Bool
+            let isBuffering: Bool
+            let isLiked: Bool
+            let progressBucket: Int
+            let isMiniPressed: Bool
+            let glassConfigVersion: Int
+            let safeAreaBottomBucket: Int
+            // Continuous motion channels (rate-limited to <=30Hz so 120Hz drags never stall CPU)
+            let miniSwipeBucket: Int
+            let restingPillPosBucket: Int
+            let restingPillOpacityBucket: Int
+
+            func differsDiscretely(from other: ForegroundSignature?) -> Bool {
+                guard let other else { return true }
+                return activeIndex != other.activeIndex
+                    || hoveredIndex != other.hoveredIndex
+                    || tabTapBounceIndex != other.tabTapBounceIndex
+                    || hasMiniPlayer != other.hasMiniPlayer
+                    || trackID != other.trackID
+                    || trackTitle != other.trackTitle
+                    || isPlaying != other.isPlaying
+                    || isBuffering != other.isBuffering
+                    || isLiked != other.isLiked
+                    || progressBucket != other.progressBucket
+                    || isMiniPressed != other.isMiniPressed
+                    || glassConfigVersion != other.glassConfigVersion
+                    || safeAreaBottomBucket != other.safeAreaBottomBucket
+            }
+
+            func differsContinuously(from other: ForegroundSignature?) -> Bool {
+                guard let other else { return true }
+                return miniSwipeBucket != other.miniSwipeBucket
+                    || restingPillPosBucket != other.restingPillPosBucket
+                    || restingPillOpacityBucket != other.restingPillOpacityBucket
+            }
+        }
+
         private let bridge: BackdropCaptureBridge
         private let physics: LiquidLoupePhysics
         private let glassConfig: LiquidGlassConfig
+        private weak var player: AudioPlayerEngine?
         private var hasMiniPlayer: Bool
         private var safeAreaBottom: CGFloat
         private var isPlayerExpanded: Bool = false
@@ -240,22 +292,37 @@ struct MetalLiquidDockView: UIViewRepresentable {
         private var blurVTex: MTLTexture?
         private var compositedTex: MTLTexture?
 
+        // Generation counters per buffer & ring slot so unchanged slots skip both CALayer.render AND tex.replace
+        private var backdropBufferGeneration: UInt64 = 0
+        private var backdropSlotGenerations: [UInt64] = Array(repeating: 0, count: Coordinator.maxInFlightFrames)
+        private var foregroundBufferGeneration: UInt64 = 0
+        private var foregroundSlotGenerations: [UInt64] = Array(repeating: 0, count: Coordinator.maxInFlightFrames)
+
         private let resources = DockCaptureResourceStore()
         private var isAppInBackground: Bool
         private var isCapturing = false
         private var lastBackdropCaptureTime: CFTimeInterval = 0
+        private var lastForegroundCaptureTime: CFTimeInterval = 0
+        private var backdropActiveBurstUntil: CFTimeInterval = 0
+        private var foregroundBurstUntil: CFTimeInterval = 0
+        private var lastForegroundSignature: ForegroundSignature?
         private var hasPopulatedInitialBackdrop = false
+        private var hasPopulatedInitialForeground = false
+        private var cachedBackdropScrolling = false
+        private var lastScrollProbeTime: CFTimeInterval = 0
 
         init(
             bridge: BackdropCaptureBridge,
             physics: LiquidLoupePhysics,
             glassConfig: LiquidGlassConfig,
+            player: AudioPlayerEngine?,
             hasMiniPlayer: Bool,
             safeAreaBottom: CGFloat
         ) {
             self.bridge = bridge
             self.physics = physics
             self.glassConfig = glassConfig
+            self.player = player
             self.hasMiniPlayer = hasMiniPlayer
             self.safeAreaBottom = safeAreaBottom
             self.isAppInBackground = (UIApplication.shared.applicationState == .background)
@@ -269,14 +336,35 @@ struct MetalLiquidDockView: UIViewRepresentable {
             self.commandQueue = device.makeCommandQueue()
             buildPipelines(device: device, pixelFormat: mtkView.colorPixelFormat)
             mtkView.delegate = self
+            bridge.onRequestHighRefresh = { [weak self] in
+                self?.boostFrameRateForInteraction()
+            }
             updatePauseState()
         }
 
+        func boostFrameRateForInteraction() {
+            let now = CACurrentMediaTime()
+            backdropActiveBurstUntil = max(backdropActiveBurstUntil, now + 0.45)
+            foregroundBurstUntil = max(foregroundBurstUntil, now + 0.45)
+            if let mtkView, !mtkView.isPaused, mtkView.preferredFramesPerSecond < 120 {
+                mtkView.preferredFramesPerSecond = 120
+            }
+        }
+
         func updateState(hasMiniPlayer: Bool, safeAreaBottom: CGFloat, isPlayerExpanded: Bool) {
+            let layoutChanged = (self.hasMiniPlayer != hasMiniPlayer)
+                || abs(self.safeAreaBottom - safeAreaBottom) > 0.5
+                || (self.isPlayerExpanded && !isPlayerExpanded)
             self.hasMiniPlayer = hasMiniPlayer
             self.safeAreaBottom = safeAreaBottom
             self.isPlayerExpanded = isPlayerExpanded
             bridge.isPlayerExpanded = isPlayerExpanded
+            if layoutChanged {
+                lastBackdropCaptureTime = 0
+                lastForegroundCaptureTime = 0
+                lastForegroundSignature = nil
+                backdropActiveBurstUntil = max(backdropActiveBurstUntil, CACurrentMediaTime() + 0.5)
+            }
             updatePauseState()
         }
 
@@ -310,6 +398,8 @@ struct MetalLiquidDockView: UIViewRepresentable {
                 MainActor.assumeIsolated {
                     self?.isAppInBackground = false
                     self?.lastBackdropCaptureTime = 0
+                    self?.lastForegroundCaptureTime = 0
+                    self?.lastForegroundSignature = nil
                     self?.updatePauseState()
                 }
             }
@@ -321,6 +411,8 @@ struct MetalLiquidDockView: UIViewRepresentable {
                 MainActor.assumeIsolated {
                     self?.isAppInBackground = false
                     self?.lastBackdropCaptureTime = 0
+                    self?.lastForegroundCaptureTime = 0
+                    self?.lastForegroundSignature = nil
                     self?.updatePauseState()
                 }
             }
@@ -497,11 +589,65 @@ struct MetalLiquidDockView: UIViewRepresentable {
 
             self.allocatedStripSize = stripSize
             self.lastBackdropCaptureTime = 0
+            self.lastForegroundCaptureTime = 0
+            self.lastForegroundSignature = nil
             self.hasPopulatedInitialBackdrop = false
+            self.hasPopulatedInitialForeground = false
+            self.backdropBufferGeneration = 0
+            self.backdropSlotGenerations = Array(repeating: 0, count: Self.maxInFlightFrames)
+            self.foregroundBufferGeneration = 0
+            self.foregroundSlotGenerations = Array(repeating: 0, count: Self.maxInFlightFrames)
             return true
         }
 
-        private func captureBackdropStrip(mtkView: MTKView, into tex: MTLTexture, reRenderCPU: Bool) {
+        private func buildForegroundSignature() -> ForegroundSignature {
+            let track = player?.currentTrack
+            let dur = player?.duration ?? 0
+            let cur = player?.currentTime ?? 0
+            let progress = dur > 0 ? min(max(cur / dur, 0), 1) : 0
+            let progressBucket = Int((progress * 200.0).rounded())
+            let liked = track.flatMap { player?.isLiked($0.id) } ?? false
+            let restOpacity = physics.restPillOpacity
+            let visibleRestPosBucket = restOpacity > 0.01 ? Int((physics.pos * 2.0).rounded()) : 0
+            let restOpacityBucket = Int((restOpacity * 24.0).rounded())
+
+            return ForegroundSignature(
+                activeIndex: physics.activeIndex,
+                hoveredIndex: physics.hoveredIndex,
+                tabTapBounceIndex: physics.tabTapBounceIndex,
+                hasMiniPlayer: hasMiniPlayer,
+                trackID: track?.id,
+                trackTitle: track?.title,
+                isPlaying: player?.isPlaying ?? false,
+                isBuffering: player?.isBuffering ?? false,
+                isLiked: liked,
+                progressBucket: progressBucket,
+                isMiniPressed: physics.isMiniPlayerPressed,
+                glassConfigVersion: glassConfig.configVersion,
+                safeAreaBottomBucket: Int((safeAreaBottom * 2.0).rounded()),
+                miniSwipeBucket: Int((bridge.miniSwipeOffsetX * 2.0).rounded()),
+                restingPillPosBucket: visibleRestPosBucket,
+                restingPillOpacityBucket: restOpacityBucket
+            )
+        }
+
+        private func isBackdropScrolling(in root: UIView) -> Bool {
+            var stack: [UIView] = [root]
+            var visited = 0
+            while let current = stack.popLast(), visited < 96 {
+                visited += 1
+                if let scrollView = current as? UIScrollView,
+                   scrollView.isDragging || scrollView.isDecelerating || scrollView.isTracking {
+                    return true
+                }
+                for sub in current.subviews where !sub.isHidden && sub.alpha > 0.01 {
+                    stack.append(sub)
+                }
+            }
+            return false
+        }
+
+        private func captureBackdropStrip(mtkView: MTKView, into tex: MTLTexture, slot: Int, reRenderCPU: Bool) {
             guard let backdropView = bridge.backdropView,
                   backdropView.window != nil,
                   let ctx = resources.backdropContext,
@@ -530,17 +676,21 @@ struct MetalLiquidDockView: UIViewRepresentable {
                 backdropView.layer.render(in: ctx)
                 ctx.restoreGState()
                 hasPopulatedInitialBackdrop = true
+                backdropBufferGeneration &+= 1
             }
 
-            tex.replace(
-                region: MTLRegionMake2D(0, 0, texW, texH),
-                mipmapLevel: 0,
-                withBytes: mem,
-                bytesPerRow: resources.backdropBytesPerRow
-            )
+            if backdropSlotGenerations[slot] != backdropBufferGeneration {
+                tex.replace(
+                    region: MTLRegionMake2D(0, 0, texW, texH),
+                    mipmapLevel: 0,
+                    withBytes: mem,
+                    bytesPerRow: resources.backdropBytesPerRow
+                )
+                backdropSlotGenerations[slot] = backdropBufferGeneration
+            }
         }
 
-        private func captureForegroundStrip(into tex: MTLTexture) {
+        private func captureForegroundStrip(into tex: MTLTexture, slot: Int, reRenderCPU: Bool) {
             guard let fgView = bridge.foregroundView,
                   fgView.window != nil,
                   let ctx = resources.foregroundContext,
@@ -553,27 +703,35 @@ struct MetalLiquidDockView: UIViewRepresentable {
 
             let texW = resources.foregroundTexSize.w
             let texH = resources.foregroundTexSize.h
-            let scaleX = CGFloat(texW) / bounds.width
-            let scaleY = CGFloat(texH) / bounds.height
 
-            ctx.saveGState()
-            ctx.clear(CGRect(x: 0, y: 0, width: texW, height: texH))
-            ctx.translateBy(x: 0, y: CGFloat(texH))
-            ctx.scaleBy(x: scaleX, y: -scaleY)
-            // Prefer presentation layer so MarqueeText & SwiftUI springs animate smoothly inside foregroundTex
-            if let presentation = fgView.layer.presentation() {
-                presentation.render(in: ctx)
-            } else {
-                fgView.layer.render(in: ctx)
+            if reRenderCPU || !hasPopulatedInitialForeground {
+                let scaleX = CGFloat(texW) / bounds.width
+                let scaleY = CGFloat(texH) / bounds.height
+
+                ctx.saveGState()
+                ctx.clear(CGRect(x: 0, y: 0, width: texW, height: texH))
+                ctx.translateBy(x: 0, y: CGFloat(texH))
+                ctx.scaleBy(x: scaleX, y: -scaleY)
+                // Prefer presentation layer so MarqueeText & SwiftUI springs animate smoothly inside foregroundTex
+                if let presentation = fgView.layer.presentation() {
+                    presentation.render(in: ctx)
+                } else {
+                    fgView.layer.render(in: ctx)
+                }
+                ctx.restoreGState()
+                hasPopulatedInitialForeground = true
+                foregroundBufferGeneration &+= 1
             }
-            ctx.restoreGState()
 
-            tex.replace(
-                region: MTLRegionMake2D(0, 0, texW, texH),
-                mipmapLevel: 0,
-                withBytes: mem,
-                bytesPerRow: resources.foregroundBytesPerRow
-            )
+            if foregroundSlotGenerations[slot] != foregroundBufferGeneration {
+                tex.replace(
+                    region: MTLRegionMake2D(0, 0, texW, texH),
+                    mipmapLevel: 0,
+                    withBytes: mem,
+                    bytesPerRow: resources.foregroundBytesPerRow
+                )
+                foregroundSlotGenerations[slot] = foregroundBufferGeneration
+            }
         }
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -589,7 +747,48 @@ struct MetalLiquidDockView: UIViewRepresentable {
                 return
             }
 
-            let targetFPS = physics.isAnimating ? 120 : 60
+            let now = CACurrentMediaTime()
+            let signature = buildForegroundSignature()
+            let discreteChanged = signature.differsDiscretely(from: lastForegroundSignature)
+            let continuousChanged = signature.differsContinuously(from: lastForegroundSignature)
+            let trackChanged = (signature.trackID != lastForegroundSignature?.trackID)
+            let tabOrConfigChanged = (signature.activeIndex != lastForegroundSignature?.activeIndex)
+                || (signature.glassConfigVersion != lastForegroundSignature?.glassConfigVersion)
+                || (signature.hasMiniPlayer != lastForegroundSignature?.hasMiniPlayer)
+
+            if discreteChanged {
+                let burstDuration: CFTimeInterval = trackChanged ? 1.8 : 0.45
+                foregroundBurstUntil = max(foregroundBurstUntil, now + burstDuration)
+                if tabOrConfigChanged {
+                    backdropActiveBurstUntil = max(backdropActiveBurstUntil, now + 0.65)
+                }
+            }
+
+            // Probe UIScrollView scroll state at most every ~50ms
+            if now - lastScrollProbeTime >= 0.05 {
+                lastScrollProbeTime = now
+                if let backdropView = bridge.backdropView {
+                    cachedBackdropScrolling = isBackdropScrolling(in: backdropView)
+                    if cachedBackdropScrolling {
+                        backdropActiveBurstUntil = max(backdropActiveBurstUntil, now + 0.35)
+                    }
+                } else {
+                    cachedBackdropScrolling = false
+                }
+            }
+
+            let isLoupeOrMiniDragging = physics.isAnimating || abs(bridge.miniSwipeOffsetX) > 0.5
+            let isBackdropActive = isLoupeOrMiniDragging || cachedBackdropScrolling || (now < backdropActiveBurstUntil)
+
+            // Adaptive display cadence: 120Hz during loupe/mini drag, 30Hz during scroll/settle burst, 20Hz at rest
+            let targetFPS: Int
+            if isLoupeOrMiniDragging {
+                targetFPS = 120
+            } else if isBackdropActive || (now < foregroundBurstUntil) {
+                targetFPS = 30
+            } else {
+                targetFPS = 20
+            }
             if view.preferredFramesPerSecond != targetFPS {
                 view.preferredFramesPerSecond = targetFPS
             }
@@ -618,15 +817,45 @@ struct MetalLiquidDockView: UIViewRepresentable {
             let rawBackdropTex = rawBackdropRing[slot]
             let foregroundTex = foregroundRing[slot]
 
-            // Capture live backdrop (~60Hz CPU cadence during 120Hz ProMotion drags) & foreground into free slot
+            // Smart throttled CPU capture:
+            // - Backdrop: ~28Hz during active scrolling/loupe drag, ~6Hz when settled
+            // - Foreground: immediate on discrete state change, <=30Hz on continuous swipe/pill motion,
+            //   ~12Hz when marquee/visualizer/spinner is actively animating, and 0Hz when completely idle!
+            let backdropInterval: CFTimeInterval = isBackdropActive ? (1.0 / 28.0) : (1.0 / 6.0)
+            let shouldReRenderBackdrop = !hasPopulatedInitialBackdrop
+                || tabOrConfigChanged
+                || lastBackdropCaptureTime == 0
+                || (now - lastBackdropCaptureTime >= backdropInterval)
+
+            let hasAutonomousForegroundAnim = hasMiniPlayer && (
+                signature.isPlaying
+                || signature.isBuffering
+                || ((signature.trackTitle?.count ?? 0) > 22)
+            )
+            let shouldReRenderForeground: Bool
+            if !hasPopulatedInitialForeground || discreteChanged || lastForegroundCaptureTime == 0 {
+                shouldReRenderForeground = true
+            } else if continuousChanged {
+                shouldReRenderForeground = (now - lastForegroundCaptureTime >= (1.0 / 30.0))
+            } else if now < foregroundBurstUntil {
+                let burstInterval: CFTimeInterval = isLoupeOrMiniDragging ? (1.0 / 24.0) : (1.0 / 12.0)
+                shouldReRenderForeground = (now - lastForegroundCaptureTime >= burstInterval)
+            } else if hasAutonomousForegroundAnim {
+                shouldReRenderForeground = (now - lastForegroundCaptureTime >= (1.0 / 12.0))
+            } else {
+                shouldReRenderForeground = false
+            }
+
             isCapturing = true
-            let now = CACurrentMediaTime()
-            let shouldReRenderBackdrop = (now - lastBackdropCaptureTime >= (1.0 / 62.0)) || lastBackdropCaptureTime == 0
-            captureBackdropStrip(mtkView: view, into: rawBackdropTex, reRenderCPU: shouldReRenderBackdrop)
+            captureBackdropStrip(mtkView: view, into: rawBackdropTex, slot: slot, reRenderCPU: shouldReRenderBackdrop)
             if shouldReRenderBackdrop {
                 lastBackdropCaptureTime = now
             }
-            captureForegroundStrip(into: foregroundTex)
+            captureForegroundStrip(into: foregroundTex, slot: slot, reRenderCPU: shouldReRenderForeground)
+            if shouldReRenderForeground {
+                lastForegroundCaptureTime = now
+                lastForegroundSignature = signature
+            }
             isCapturing = false
 
             // Final background-GPU safety check right before encoding/committing

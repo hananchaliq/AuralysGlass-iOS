@@ -5,7 +5,9 @@ import Foundation
 actor LyricsTranslationService {
     static let shared = LyricsTranslationService()
 
+    private static let maxCacheEntries = 120
     private var cache: [String: [Int: String]] = [:]
+    private var cacheOrder: [String] = []
 
     private init() {}
 
@@ -17,6 +19,7 @@ actor LyricsTranslationService {
         guard let targetCode = targetLanguage.targetCode else { return [:] }
         let cacheKey = "\(trackID)_\(targetCode)"
         if let cached = cache[cacheKey] {
+            touchCacheKey(cacheKey)
             return cached
         }
 
@@ -44,9 +47,28 @@ actor LyricsTranslationService {
         }
 
         if !Task.isCancelled && !output.isEmpty {
-            cache[cacheKey] = output
+            storeInCache(output, forKey: cacheKey)
         }
         return output
+    }
+
+    private func touchCacheKey(_ key: String) {
+        if let idx = cacheOrder.firstIndex(of: key) {
+            cacheOrder.remove(at: idx)
+            cacheOrder.append(key)
+        }
+    }
+
+    private func storeInCache(_ translations: [Int: String], forKey key: String) {
+        if let idx = cacheOrder.firstIndex(of: key) {
+            cacheOrder.remove(at: idx)
+        }
+        cache[key] = translations
+        cacheOrder.append(key)
+        while cacheOrder.count > Self.maxCacheEntries {
+            let oldest = cacheOrder.removeFirst()
+            cache.removeValue(forKey: oldest)
+        }
     }
 
     private func translateBatch(_ text: String, targetCode: String) async -> [String]? {

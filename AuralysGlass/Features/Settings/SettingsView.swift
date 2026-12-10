@@ -207,13 +207,13 @@ struct SettingsView: View {
                         HStack {
                             Text("Aplikasi")
                             Spacer()
-                            Text("Aurora v1.3.0 (iOS • Liquid Glass)")
+                            Text("Aurora v1.4.0 (iOS • Liquid Glass)")
                                 .foregroundStyle(AuralysTheme.textSecondary)
                         }
                         HStack {
                             Text("Core Engine")
                             Spacer()
-                            Text("Smart Shuffle ✨ • 3-Device Sync • Strict Lyrics")
+                            Text("Live DSP + Limiter • Smart Shuffle ✨ • 3-Device Sync")
                                 .foregroundStyle(AuralysTheme.accentMint)
                         }
                         HStack {

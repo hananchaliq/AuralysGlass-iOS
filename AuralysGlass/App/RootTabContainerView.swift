@@ -117,6 +117,7 @@ struct RootTabContainerView: View {
                         bridge: captureBridge,
                         physics: dockPhysics,
                         glassConfig: glassConfig,
+                        player: player,
                         hasMiniPlayer: player.currentTrack != nil,
                         safeAreaBottom: safeBottom,
                         isPlayerExpanded: player.isPlayerExpanded

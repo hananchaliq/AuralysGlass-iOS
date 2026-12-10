@@ -1,6 +1,22 @@
-# Auralys Glass for iOS (YouTube Music • Ad-Free • iOS 27 Liquid Glass)
+# Aurora Music for iOS `v1.4.0` (YouTube Music • Ad-Free • Liquid Glass)
 
-Aplikasi musik **100% Native iOS (Swift + SwiftUI)** yang terinspirasi dari pengalaman viral **Auralys**, dengan katalog & sinkronisasi akun langsung dari **YouTube Music**, pemutaran **bebas iklan (ad-free)**, **lirik karaoke real-time**, **mode offline**, dan antarmuka **iOS 27 Liquid Glass** lengkap dengan **Floating Liquid Glass Bottom Navbar**.
+Aplikasi musik **100% Native iOS (Swift 5.9 + SwiftUI + Metal)** tanpa dependensi pihak ketiga, dengan katalog & sinkronisasi akun langsung dari **YouTube Music**, pemutaran **bebas iklan (ad-free)**, **Live Audio DSP (5-Band EQ, 8D Spatial, Reverb, Lo-Fi, Underwater)**, **lirik karaoke real-time**, **mode offline**, dan antarmuka **Real-Time Metal Liquid Glass Dock**.
+
+---
+
+## 🆕 Apa yang Baru di v1.4.0 (Core Polish & Stability)
+
+- **Live Streaming Audio DSP & Soft-Knee Safety Limiter**:
+  - Ketika EQ 5-Band, 8D Spatial, Reverb, Lo-Fi, atau Underwater diaktifkan, `StreamExtractor` otomatis memprioritaskan stream langsung `audio/mp4` (`itag 140`/`139`) di atas HLS dan melakukan transisi mulus (debounced, menjaga posisi detik & status play/pause) agar `MTAudioProcessingTap` benar-benar memproses audio streaming secara real-time.
+  - Dilengkapi $C^1$-smooth soft-knee limiter (`tanhf`) di ujung rantai DSP agar kombinasi Bass +12 dB + Reverb + 8D tetap hangat dan bebas digital clipping.
+- **Optimasi CPU Metal Liquid Glass Dock**:
+  - Smart dirty-flag foreground signature, refresh otomatis hanya saat animasi aktif (~12Hz) dan 0Hz saat idle, throttling backdrop adaptif (~28Hz saat scroll/drag, ~6Hz saat diam), serta tracking generasi triple-buffer untuk memangkas beban CPU & baterai secara drastis tanpa mengorbankan 120Hz ProMotion loupe.
+- **Akurasi Statistik, Antrean, Offline fMP4 & Cloud Sync**:
+  - Statistik & riwayat putar kini hanya dicatat setelah ambang dengar nyata ($\ge$ 15 detik, atau $\ge$ 40% untuk lagu < 38 detik) dengan durasi dengar aktual dan ID `UUID` unik.
+  - Identitas komposit baris di `QueueSheetView` + pelacakan indeks presisi untuk lagu duplikat di antrean.
+  - `MP4DurationNormalizer` kini memindai top-level MP4 boxes secara sekuensial lewat `FileHandle` (hingga 512 KB `moov`), mendukung file dengan `moov` di luar jendela 64 KB.
+  - `AuroraCloudSync` (`AURORA_SYNC_V1:`) menyimpan `remotePlaylistId` (`rpid`) opsional yang 100% backward-compatible untuk mempertahankan sinkronisasi playlist 2 arah YouTube Music lintas perangkat.
+  - Cache memori terbatasi (LRU maks. 120 entri) di `LyricsService`, `LyricsTranslationService`, dan `ArtworkColorExtractor`, serta pemuatan artwork ter-cache di Poster Studio.
 
 ---
 
@@ -35,8 +51,8 @@ Karena kompilasi `.ipa` iOS membutuhkan Xcode di macOS, project ini sudah dileng
    git branch -M main
    git push -u origin main
    ```
-3. Buka tab **Actions** di repository GitHub kamu → klik workflow **Build Unsigned iOS IPA (Free macOS Cloud)** yang sedang berjalan (durasi ±4–6 menit).
-4. Setelah statusnya hijau (**Success**), scroll ke bawah ke bagian **Artifacts** → klik **`AuralysGlass-iOS-IPA`** untuk mengunduh file **`AuralysGlass-unsigned.ipa`**!
+3. Buka tab **Actions** di repository GitHub kamu → klik workflow **Build Unsigned Aurora iOS IPA (Free macOS Cloud)** yang sedang berjalan (durasi ±4–6 menit).
+4. Setelah statusnya hijau (**Success**), scroll ke bawah ke bagian **Artifacts** → klik **`Aurora-iOS-IPA`** untuk mengunduh file **`Aurora-unsigned.ipa`**!
 
 ---
 
@@ -46,18 +62,18 @@ Pilih salah satu metode sideload gratis berikut (tidak perlu Jailbreak & tidak p
 
 ### Opsi 1: SideStore (Paling Direkomendasikan — Gratis & Auto-Refresh Tanpa PC)
 1. Pasang **SideStore** sekali saja dari PC Windows ([sidestore.io](https://sidestore.io)).
-2. Pindahkan file `AuralysGlass-unsigned.ipa` ke iPhone (via AirDrop / iCloud Drive / Kabel / Google Drive).
-3. Buka aplikasi **SideStore** di iPhone → tab **My Apps** → tap ikon **`+`** → pilih `AuralysGlass-unsigned.ipa`.
+2. Pindahkan file `Aurora-unsigned.ipa` ke iPhone (via AirDrop / iCloud Drive / Kabel / Google Drive).
+3. Buka aplikasi **SideStore** di iPhone → tab **My Apps** → tap ikon **`+`** → pilih `Aurora-unsigned.ipa`.
 4. Selesai! Aplikasi langsung terinstal di Home Screen iPhone kamu dan bisa di-refresh tiap 7 hari langsung lewat Wi-Fi tanpa laptop.
 
 ### Opsi 2: Sideloadly (Paling Cepat dari Windows)
 1. Download **Sideloadly** gratis di Windows ([sideloadly.io](https://sideloadly.io)).
 2. Colok iPhone ke PC via kabel USB.
-3. Drag & drop `AuralysGlass-unsigned.ipa` ke Sideloadly → masukkan Apple ID kamu → klik **Start**.
+3. Drag & drop `Aurora-unsigned.ipa` ke Sideloadly → masukkan Apple ID kamu → klik **Start**.
 4. Di iPhone, buka **Settings → General → VPN & Device Management** → pilih Apple ID kamu → klik **Trust**.
 
 ### Opsi 3: TrollStore (Permanen Tanpa Refresh 7 Hari)
-- Jika versi iOS iPhone kamu mendukung TrollStore, cukup tap file `AuralysGlass-unsigned.ipa` → **Share → TrollStore** untuk instalasi permanen.
+- Jika versi iOS iPhone kamu mendukung TrollStore, cukup tap file `Aurora-unsigned.ipa` → **Share → TrollStore** untuk instalasi permanen.
 
 ---
 

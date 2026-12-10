@@ -257,6 +257,7 @@ struct LiquidDockHitOverlay: View {
                             state = true
                         }
                         .onChanged { value in
+                            bridge.requestHighRefresh()
                             let touchPt = CGPoint(
                                 x: dockLeft + value.location.x,
                                 y: miniCY - LiquidLoupePhysics.miniHeight * 0.5 + value.location.y
@@ -318,6 +319,7 @@ struct LiquidDockHitOverlay: View {
             HStack(spacing: 5) {
                 Button {
                     Haptics.light()
+                    bridge.requestHighRefresh()
                     physics.triggerTouchRipple(atStripPoint: CGPoint(x: dockLeft + width - 98, y: miniCY), energy: 0.95)
                     Task { await player.toggleLike(for: track) }
                 } label: {
@@ -329,6 +331,7 @@ struct LiquidDockHitOverlay: View {
 
                 Button {
                     Haptics.medium()
+                    bridge.requestHighRefresh()
                     physics.triggerTouchRipple(atStripPoint: CGPoint(x: dockLeft + width - 60, y: miniCY), energy: 1.0)
                     player.togglePlayPause()
                 } label: {
@@ -340,6 +343,7 @@ struct LiquidDockHitOverlay: View {
 
                 Button {
                     Haptics.light()
+                    bridge.requestHighRefresh()
                     physics.triggerTouchRipple(atStripPoint: CGPoint(x: dockLeft + width - 26, y: miniCY), energy: 0.95)
                     player.skipNext()
                 } label: {
@@ -388,6 +392,7 @@ struct LiquidDockHitOverlay: View {
                     state = true
                 }
                 .onChanged { value in
+                    bridge.requestHighRefresh()
                     let stripPt = CGPoint(
                         x: trackLeft + value.location.x,
                         y: navCY - LiquidLoupePhysics.trackHeight * 0.5 + value.location.y

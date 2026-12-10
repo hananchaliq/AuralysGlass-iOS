@@ -59,27 +59,93 @@ enum MP4DurationNormalizer {
     }
 
     /// Patches an offline `.m4a` file on disk in-place if it is a YouTube `fMP4` with doubled `moov` duration.
-    /// Reads & rewrites ONLY the leading header chunk (`<= 64 KB`) for instant zero-memory-spike patching.
+    /// Sequentially scans top-level MP4 boxes via `FileHandle` (seeking past `ftyp`, `free`, `mdat`, etc.)
+    /// so `moov` boxes located beyond 64 KB or sized up to 512 KB are handled safely without loading the whole file.
     @discardableResult
     static func normalizeFragmentedMP4File(at url: URL) -> Bool {
         guard let handle = try? FileHandle(forUpdating: url) else { return false }
         defer { try? handle.close() }
 
-        let headerLimit = 65_536
-        guard let headData = try? handle.read(upToCount: headerLimit), headData.count >= 32 else {
+        guard let fileSize = try? handle.seekToEnd(), fileSize >= 32 else {
             return false
         }
 
-        let (patchedData, didPatch) = normalizeFragmentedMP4Data(headData)
-        guard didPatch else { return false }
+        let maxMoovSize: UInt64 = 512 * 1024
+        let maxTopLevelBoxes = 1024
+        var offset: UInt64 = 0
+        var scannedBoxes = 0
 
-        do {
-            try handle.seek(toOffset: 0)
-            try handle.write(contentsOf: patchedData)
-            return true
-        } catch {
-            return false
+        while fileSize >= offset && fileSize - offset >= 8 && scannedBoxes < maxTopLevelBoxes {
+            scannedBoxes += 1
+            do {
+                try handle.seek(toOffset: offset)
+                guard let headerData = readExact(from: handle, count: 8) else { break }
+                let h = [UInt8](headerData)
+                let size32 = (UInt32(h[0]) << 24)
+                    | (UInt32(h[1]) << 16)
+                    | (UInt32(h[2]) << 8)
+                    | UInt32(h[3])
+                guard let type = String(bytes: [h[4], h[5], h[6], h[7]], encoding: .isoLatin1) else {
+                    break
+                }
+
+                let boxSize: UInt64
+                if size32 == 1 {
+                    guard fileSize >= offset && fileSize - offset >= 16,
+                          let extData = readExact(from: handle, count: 8) else {
+                        break
+                    }
+                    let e = [UInt8](extData)
+                    var size64: UInt64 = 0
+                    for b in e {
+                        size64 = (size64 << 8) | UInt64(b)
+                    }
+                    guard size64 >= 16 else { break }
+                    boxSize = size64
+                } else if size32 == 0 {
+                    boxSize = fileSize - offset
+                } else {
+                    guard size32 >= 8 else { break }
+                    boxSize = UInt64(size32)
+                }
+
+                guard boxSize >= 8, boxSize <= fileSize - offset else { break }
+
+                if type == "moov" {
+                    guard boxSize <= maxMoovSize else { return false }
+                    try handle.seek(toOffset: offset)
+                    guard let moovData = readExact(from: handle, count: Int(boxSize)) else {
+                        return false
+                    }
+                    let (patchedMoov, didPatch) = normalizeFragmentedMP4Data(moovData)
+                    guard didPatch, patchedMoov.count == moovData.count else {
+                        return false
+                    }
+                    try handle.seek(toOffset: offset)
+                    try handle.write(contentsOf: patchedMoov)
+                    return true
+                }
+
+                offset += boxSize
+            } catch {
+                return false
+            }
         }
+        return false
+    }
+
+    private static func readExact(from handle: FileHandle, count: Int) -> Data? {
+        guard count > 0 else { return Data() }
+        var buffer = Data()
+        buffer.reserveCapacity(count)
+        while buffer.count < count {
+            guard let chunk = try? handle.read(upToCount: count - buffer.count),
+                  !chunk.isEmpty else {
+                return nil
+            }
+            buffer.append(chunk)
+        }
+        return buffer
     }
 
     // MARK: - Low-Level ISO BMFF Box Helpers

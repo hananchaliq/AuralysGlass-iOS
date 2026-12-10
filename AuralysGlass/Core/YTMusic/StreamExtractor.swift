@@ -135,6 +135,29 @@ enum AudioStreamSelector {
         return activePool.last?.url
     }
 
+    /// Deduplicates and ranks verified stream candidates:
+    /// - Default (`preferDirectForDSP == false`): Audio-only HLS first, then direct adaptive `audio/mp4`, then progressive MP4.
+    /// - DSP Active (`preferDirectForDSP == true`): Direct adaptive `audio/mp4` (`itag 140`/`139`) FIRST so Apple's
+    ///   `MTAudioProcessingTap` attaches and processes live streaming audio (5-band EQ, 8D, Reverb, Lo-Fi, Underwater),
+    ///   followed by progressive MP4, keeping HLS as resilient fallback.
+    static func orderedCandidates(
+        _ candidates: [ResolvedAudioStream],
+        preferDirectForDSP: Bool
+    ) -> [ResolvedAudioStream] {
+        var seen = Set<String>()
+        let unique = candidates.filter { seen.insert($0.url.absoluteString).inserted }
+
+        let hls = unique.filter { $0.isHLS }
+        let directAdaptive = unique.filter { !$0.isHLS && !$0.isProgressiveFallback }
+        let progressive = unique.filter { !$0.isHLS && $0.isProgressiveFallback }
+
+        if preferDirectForDSP {
+            return directAdaptive + progressive + hls
+        } else {
+            return hls + directAdaptive + progressive
+        }
+    }
+
     static func parseExpiryDate(from url: URL) -> Date {
         if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
            let expireItem = components.queryItems?.first(where: { $0.name == "expire" }),
@@ -172,8 +195,19 @@ actor StreamExtractor {
         planCache.count
     }
 
-    func prefetch(videoId: String, quality: AudioQuality, session: YTMusicSession?) async {
-        _ = try? await resolvePlaybackPlan(videoId: videoId, quality: quality, session: session, forceRefresh: false)
+    func prefetch(
+        videoId: String,
+        quality: AudioQuality,
+        session: YTMusicSession?,
+        preferDirectForDSP: Bool = false
+    ) async {
+        _ = try? await resolvePlaybackPlan(
+            videoId: videoId,
+            quality: quality,
+            session: session,
+            forceRefresh: false,
+            preferDirectForDSP: preferDirectForDSP
+        )
     }
 
     func resolveStream(
@@ -186,7 +220,8 @@ actor StreamExtractor {
             videoId: videoId,
             quality: quality,
             session: session,
-            forceRefresh: forceRefresh
+            forceRefresh: forceRefresh,
+            preferDirectForDSP: true
         )
         // Prefer downloadable direct audio/mp4 first
         if let direct = plan.candidates.first(where: { !$0.isHLS }) {
@@ -202,11 +237,16 @@ actor StreamExtractor {
         videoId: String,
         quality: AudioQuality,
         session: YTMusicSession?,
-        forceRefresh: Bool = false
+        forceRefresh: Bool = false,
+        preferDirectForDSP: Bool = false
     ) async throws -> ResolvedPlaybackPlan {
         let cacheKey = "\(videoId)_\(quality.rawValue)"
         if !forceRefresh, let cached = planCache[cacheKey], !cached.isExpired {
-            return cached
+            let ordered = AudioStreamSelector.orderedCandidates(
+                cached.candidates,
+                preferDirectForDSP: preferDirectForDSP
+            )
+            return ResolvedPlaybackPlan(candidates: ordered, durationSeconds: cached.durationSeconds)
         }
 
         let attempts: [(profile: InnerTubeClientProfile, label: String, refreshVisitor: Bool)] = [
@@ -367,9 +407,11 @@ actor StreamExtractor {
             }
         }
 
-        // Deduplicate by URL string while preserving priority order
-        var seen = Set<String>()
-        let uniqueCandidates = collected.filter { seen.insert($0.url.absoluteString).inserted }
+        // Deduplicate & order candidates (direct audio/mp4 ahead of HLS when DSP is active)
+        let uniqueCandidates = AudioStreamSelector.orderedCandidates(
+            collected,
+            preferDirectForDSP: preferDirectForDSP
+        )
 
         guard !uniqueCandidates.isEmpty else {
             throw StreamExtractionError.unplayable(lastReason)

@@ -562,13 +562,8 @@ struct LyricStoryCardSheet: View {
                         toggleTrackInDepthCollage(cand)
                     } label: {
                         HStack(spacing: 10) {
-                            AsyncImage(url: cand.thumbnailURL) { img in
-                                img.resizable().scaledToFill()
-                            } placeholder: {
-                                Color.white.opacity(0.10)
-                            }
-                            .frame(width: 36, height: 36)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            CachedArtworkView(url: cand.thumbnailURL, cornerRadius: 8, maxPixelSize: 120)
+                                .frame(width: 36, height: 36)
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(cand.title)
