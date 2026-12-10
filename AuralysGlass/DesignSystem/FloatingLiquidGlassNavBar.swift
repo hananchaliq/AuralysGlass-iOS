@@ -141,13 +141,13 @@ struct LiquidDockVisualLayer: View {
     private func navbarVisual(dockWidth: CGFloat) -> some View {
         let inactiveColor = glassConfig.overLight
             ? Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.56)
-            : Color.white.opacity(0.58)
+            : Color.white.opacity(0.64)
         let activeColor = glassConfig.overLight
             ? Color(red: 11.0 / 255.0, green: 13.0 / 255.0, blue: 20.0 / 255.0)
             : Color.white
         let restPillColor = glassConfig.overLight
-            ? Color.white.opacity(0.54)
-            : Color.white.opacity(0.12)
+            ? Color.white.opacity(0.56)
+            : Color.white.opacity(0.16)
 
         let trackW = max(40, dockWidth - LiquidLoupePhysics.barHorizontalInset * 2)
         let tabW = max(1, trackW / CGFloat(tabs.count))

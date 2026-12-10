@@ -401,9 +401,9 @@ final class LiquidLoupePhysics {
         morphVel = CGFloat(morphVelNext)
         morph += morphVel * CGFloat(dt)
 
-        // 3. Velocity-Driven Jelly Squash & Stretch Spring (WA iOS droplet elasticity)
-        let desiredSquash = min(0.30, (speed / 1400.0) * jelly)
-        let squashVelNext = (Double(squashVel) + (desiredSquash - Double(squash)) * 310.0 * dt) * exp(-18.5 * dt)
+        // 3. Velocity-Driven Jelly Squash & Stretch Spring
+        let desiredSquash = min(0.26, (speed / 1550.0) * jelly)
+        let squashVelNext = (Double(squashVel) + (desiredSquash - Double(squash)) * 300.0 * dt) * exp(-19.0 * dt)
         squashVel = CGFloat(squashVelNext)
         squash += squashVel * CGFloat(dt)
 

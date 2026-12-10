@@ -366,94 +366,67 @@ fragment half4 liquidLoupePresentFragment(
         return half4(outPremul);
     }
 
-    // Crystal-clear convex magnifying optics + strong curved-perimeter Snell's Law refraction (WA iOS 1:1)
+    // Exact Snell's Law curved bezel refraction (`bezelWidth = 20%`, flat center dome = ZERO distortion!)
     float distEdge = max(0.0, -signedDist);
-    float bezelPt = max(7.0, radius * (uniforms.opticsA.z / 100.0));
+    float bezelPt = max(6.0, radius * (uniforms.opticsA.z / 100.0));
     float wallCurve = 0.0;
-    float2 outVec = float2(0.0);
     float2 dxdy = float2(0.0);
-
-    float safeSpine = max(distSpine, 0.0001);
-    float signX = (p.x > 0.0) ? 1.0 : ((p.x < 0.0) ? -1.0 : 0.0);
-    outVec = float2((signX * qx) / safeSpine, p.y / safeSpine);
 
     if (distEdge < bezelPt) {
         float t = clamp(1.0 - distEdge / bezelPt, 0.0, 1.0);
-        wallCurve = pow(t, 1.25) * min(1.0, distEdge / 1.10);
+        wallCurve = pow(t, 1.35) * min(1.0, distEdge / 1.25);
+        float safeSpine = max(distSpine, 0.0001);
+        float signX = (p.x > 0.0) ? 1.0 : ((p.x < 0.0) ? -1.0 : 0.0);
+        float2 outVec = float2((signX * qx) / safeSpine, p.y / safeSpine);
         dxdy = -outVec * wallCurve;
     }
 
-    // Subtle crystal-clear optical magnification inside the glass droplet dome (zero gray haze!)
-    float domeFactor = smoothstep(0.0, bezelPt * 0.9, distEdge);
-    float2 magPt = pt - rel * (0.082 * domeFactor * morph);
-
-    // Prominent Snell's Law curved-bezel RGB Chromatic Dispersion (`refraction = 18`, `chromatic = 10`)
+    // Exact W3C feDisplacementMap RGB Chromatic Dispersion scale (`refraction = 13`, `chromatic = 6`)
     float refraction = uniforms.opticsA.x;
     float chromatic = uniforms.opticsA.y;
-    float dispR = (refraction + chromatic * 1.18) * 0.56;
-    float dispG = refraction * 0.52;
-    float dispB = max(0.0, refraction - chromatic * 1.18) * 0.48;
+    float dispR = (refraction + chromatic) * 0.5;
+    float dispG = refraction * 0.5;
+    float dispB = max(0.0, refraction - chromatic) * 0.5;
 
     float2 dir = float2(dxdy.x * sx, dxdy.y * sy);
-    float rCh = sampleDispersedChannel(compositedTex, linSampler, magPt, dir, dispR, wallCurve, stripSize).r;
-    float gCh = sampleDispersedChannel(compositedTex, linSampler, magPt, dir, dispG, wallCurve, stripSize).g;
-    float bCh = sampleDispersedChannel(compositedTex, linSampler, magPt, dir, dispB, wallCurve, stripSize).b;
+    float rCh = sampleDispersedChannel(compositedTex, linSampler, pt, dir, dispR, wallCurve, stripSize).r;
+    float gCh = sampleDispersedChannel(compositedTex, linSampler, pt, dir, dispG, wallCurve, stripSize).g;
+    float bCh = sampleDispersedChannel(compositedTex, linSampler, pt, dir, dispB, wallCurve, stripSize).b;
     float3 rgb = float3(rCh, gCh, bCh);
 
-    // Crystal-clear magnifying glass optical grade — crisp vibrancy & clarity, ZERO hazy milky interior!
-    rgb = applySaturation(rgb, 1.44);
-    rgb *= 1.07;
-    rgb = (rgb - 0.5) * 1.06 + 0.5;
+    // Exact CSS `.ios-liquid-loupe` optical color grade:
+    // `saturate(150%) brightness(1.06) contrast(1.05)` — ZERO milky grey fill!
+    rgb = applySaturation(rgb, 1.50);
+    rgb *= 1.06;
+    rgb = (rgb - 0.5) * 1.05 + 0.5;
     rgb = clamp(rgb, 0.0, 1.0);
 
-    // Prominent Prismatic RGB Rainbow Dispersion Ring along curved bezel edges
-    // (electric cyan/blue on leading curve, warm amber/coral red on trailing curve, subtle violet harmonic)
-    float chromaticScale = clamp(chromatic / 10.0, 0.0, 2.2);
-    if (wallCurve > 0.02 && chromaticScale > 0.01) {
-        float rimBand = smoothstep(0.04, 0.42, wallCurve) * exp(-max(0.0, distEdge - 1.8) / max(bezelPt * 0.44, 2.8));
-        float leadWeight = clamp(-outVec.x * 0.78 - outVec.y * 0.46 + 0.30, 0.0, 1.0);
-        float trailWeight = clamp(outVec.x * 0.78 + outVec.y * 0.46 + 0.30, 0.0, 1.0);
-        float sideWeight = clamp(1.0 - abs(outVec.x) * 0.85, 0.0, 1.0) * abs(outVec.y);
-        float3 cyanPrism = float3(0.16, 0.86, 1.0);
-        float3 amberPrism = float3(1.0, 0.54, 0.20);
-        float3 violetPrism = float3(0.74, 0.44, 1.0);
-        float3 prismColor = cyanPrism * leadWeight + amberPrism * trailWeight + violetPrism * (sideWeight * 0.55);
-        float prismStrength = rimBand * 0.38 * chromaticScale * morph;
-        rgb = clamp(rgb + prismColor * prismStrength, 0.0, 1.0);
-    }
-
-    // Crisp `.loupe-specular-rim` delicate top white & bottom cyan optical glints
+    // Exact `.loupe-specular-rim` delicate top white & bottom cyan optical glints
     float nx = clamp((p.x + halfW) / (2.0 * halfW), 0.0, 1.0);
     float ny = clamp((p.y + halfH) / (2.0 * halfH), 0.0, 1.0);
 
-    float topD = length(float2((nx - 0.5) / 0.45, (ny - 0.04) / 0.22));
-    float topGlow = pow(clamp(1.0 - topD / 0.58, 0.0, 1.0), 1.65) * ((overLight > 0.5) ? 0.24 : 0.18);
+    float topD = length(float2((nx - 0.5) / 0.45, (ny - 0.04) / 0.24));
+    float topGlow = pow(clamp(1.0 - topD / 0.60, 0.0, 1.0), 1.5) * ((overLight > 0.5) ? 0.22 : 0.16);
     rgb = mix(rgb, float3(1.0), topGlow);
 
-    float botD = length(float2((nx - 0.5) / 0.425, (ny - 0.96) / 0.20));
-    float botGlow = pow(clamp(1.0 - botD / 0.52, 0.0, 1.0), 1.6) * 0.12;
-    float3 cyanBounce = float3(195.0 / 255.0, 236.0 / 255.0, 1.0);
+    float botD = length(float2((nx - 0.5) / 0.425, (ny - 0.96) / 0.21));
+    float botGlow = pow(clamp(1.0 - botD / 0.55, 0.0, 1.0), 1.5) * 0.10;
+    float3 cyanBounce = float3(200.0 / 255.0, 235.0 / 255.0, 1.0);
     rgb = mix(rgb, cyanBounce, botGlow);
 
-    // Whisper-light inset depth along outermost glass wall (never darkens or muddies the crystal lens)
-    float insetDark = exp(-distEdge / 2.6) * ((overLight > 0.5) ? 0.04 : 0.09);
+    // Subtle inset edge shadow (`inset 0 0 6px rgba(0,0,0,0.18)`)
+    float insetDark = exp(-distEdge / 3.2) * ((overLight > 0.5) ? 0.06 : 0.14);
     rgb *= (1.0 - insetDark);
 
-    // Crisp 1px 145deg specular rim with prismatic iridescent tint
+    // Crisp 1px 145deg specular rim (`.loupe-specular-rim::after`)
     float edgeMask = clamp((0.75 - signedDist) / 1.4, 0.0, 1.0);
-    float rimMask = clamp((1.45 - distEdge) / 0.85, 0.0, 1.0) * edgeMask;
+    float rimMask = clamp((1.35 - distEdge) / 0.8, 0.0, 1.0) * edgeMask;
     if (rimMask > 0.001) {
         float diag = clamp(nx * 0.57 + ny * 0.82, 0.0, 1.0);
         float rimA = (overLight > 0.5)
-            ? sampleRimCurve(diag, 0.96, 0.56, 0.36, 0.56, 0.94)
-            : sampleRimCurve(diag, 0.84, 0.46, 0.34, 0.48, 0.80);
-        float3 rimColor = mix(
-            float3(0.76, 0.95, 1.0),
-            float3(1.0, 0.92, 0.84),
-            clamp(nx, 0.0, 1.0)
-        );
-        rimColor = mix(float3(1.0), rimColor, clamp(chromaticScale * 0.42, 0.0, 0.65));
-        rgb = mix(rgb, rimColor, rimA * rimMask);
+            ? sampleRimCurve(diag, 0.94, 0.52, 0.34, 0.52, 0.92)
+            : sampleRimCurve(diag, 0.76, 0.40, 0.30, 0.42, 0.72);
+        rgb = mix(rgb, float3(1.0), rimA * rimMask);
     }
 
     float blend = clamp(edgeMask * morph, 0.0, 1.0);
